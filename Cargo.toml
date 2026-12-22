@@ -1,0 +1,25 @@
+[package]
+name = "aspire-service-defaults"
+version = "0.1.0"
+edition = "2024"
+description = "Unofficial Rust analogue of the .NET Aspire ServiceDefaults project: service discovery and health endpoints"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/Rheopyrin/aspire-service-defaults"
+keywords = ["aspire", "service-discovery", "health-check", "axum", "microservices"]
+categories = ["web-programming", "network-programming"]
+
+[features]
+default = ["axum"]
+# The router with `/health` and `/alive`.
+axum = ["dep:axum"]
+
+[dependencies]
+axum = { version = "0.8.9", default-features = false, optional = true }
+futures-util = { version = "0.3.34", default-features = false, features = ["std"] }
+thiserror = "2.0.21"
+url = "2.5.9"
+
+[dev-dependencies]
+axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio"] }
+reqwest = { version = "0.13.5", default-features = false }
+tokio = { version = "1.55.0", features = ["macros", "net", "rt-multi-thread", "sync", "time"] }
