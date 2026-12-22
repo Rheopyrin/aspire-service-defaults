@@ -4,6 +4,10 @@
 //!   environment variables and resolves addresses such as `https+http://basket`.
 //! - [`health`] holds health checks and, with the feature `axum` (on by default), serves them at
 //!   `/health` and `/alive`.
+//! - `http_client`, with the feature `reqwest` (on by default), is a [reqwest] client that resolves
+//!   such addresses itself, limits the time of a request and retries it.
+//!
+//! [reqwest]: https://docs.rs/reqwest
 //!
 //! ```
 //! use aspire_service_defaults::discovery::{Environment, ServiceDiscovery};
@@ -20,6 +24,25 @@
 //! assert!(discovery.connection_string("orders-db").is_some());
 //! # Ok::<(), aspire_service_defaults::discovery::DiscoveryError>(())
 //! ```
+//!
+//! The same address in a request:
+//!
+#![cfg_attr(feature = "reqwest", doc = "```no_run")]
+#![cfg_attr(not(feature = "reqwest"), doc = "```ignore")]
+//! use aspire_service_defaults::discovery::{Environment, ServiceDiscovery};
+//! use aspire_service_defaults::http_client::HttpClientBuilder;
+//!
+//! # async fn run() -> Result<(), Box<dyn std::error::Error>> {
+//! let discovery = ServiceDiscovery::new(&Environment::from_env());
+//! let client = HttpClientBuilder::new(discovery).build(reqwest::Client::new());
+//!
+//! let items = client.get("https+http://basket/items?page=2").send().await?;
+//! println!("{}", items.error_for_status()?.text().await?);
+//! # Ok(())
+//! # }
+//! ```
 
 pub mod discovery;
 pub mod health;
+#[cfg(feature = "reqwest")]
+pub mod http_client;

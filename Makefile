@@ -8,10 +8,12 @@ fmt:
 fmt-check:
 	cargo fmt --all -- --check
 
-# The second run keeps the crate building without its optional features.
+# The other runs keep the crate building without its optional features and with each alone.
 lint:
 	cargo clippy --all-targets --all-features -- -D warnings
 	cargo clippy --no-default-features --lib -- -D warnings
+	cargo clippy --no-default-features --features axum --lib -- -D warnings
+	cargo clippy --no-default-features --features reqwest --lib -- -D warnings
 
 test:
 	cargo test --all-features
