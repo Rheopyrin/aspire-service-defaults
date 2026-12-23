@@ -43,6 +43,8 @@
 //! # }
 //! ```
 
+#[cfg(feature = "axum")]
+pub mod axum;
 pub mod discovery;
 pub mod health;
 #[cfg(feature = "reqwest")]

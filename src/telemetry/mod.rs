@@ -28,9 +28,13 @@
 //!
 //! [`EnvFilter`]: tracing_subscriber::EnvFilter
 
+#[cfg(any(feature = "axum", feature = "reqwest"))]
+pub(crate) mod http;
 mod otlp;
 mod resource;
 mod subscriber;
+#[cfg(all(test, any(feature = "axum", feature = "reqwest")))]
+pub(crate) mod test_support;
 
 use std::error::Error;
 use std::io;
