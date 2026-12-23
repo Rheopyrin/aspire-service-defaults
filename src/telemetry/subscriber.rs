@@ -3,11 +3,11 @@
 use opentelemetry_appender_tracing::layer::OpenTelemetryTracingBridge;
 use opentelemetry_sdk::logs::SdkLoggerProvider;
 use opentelemetry_sdk::trace::SdkTracer;
-use tracing::Subscriber;
 use tracing::level_filters::LevelFilter;
 use tracing::subscriber::{DefaultGuard, SetGlobalDefaultError};
+use tracing::{Metadata, Subscriber};
 use tracing_log::{AsLog, LogTracer};
-use tracing_subscriber::filter::{EnvFilter, FilterExt, Targets, filter_fn};
+use tracing_subscriber::filter::{EnvFilter, FilterExt, FilterFn, filter_fn};
 use tracing_subscriber::fmt;
 use tracing_subscriber::layer::{Layer, SubscriberExt};
 use tracing_subscriber::registry::LookupSpan;
@@ -15,15 +15,24 @@ use tracing_subscriber::registry::LookupSpan;
 use crate::discovery::Environment;
 
 /// The crates that carry out an export. What they log about one export would be sent with the next,
-/// which logs again. `tower::` leaves out `tower_http`, whose logs are the application's requests.
-const EXPORT_TARGETS: [&str; 7] = [
+/// which logs again. `tower_http` is not one: its logs are the application's requests.
+const EXPORT_CRATES: [&str; 15] = [
     "opentelemetry",
+    // Some use the name of the package as the target of their logs.
+    "opentelemetry-http",
+    "opentelemetry-otlp",
+    "opentelemetry_http",
+    "opentelemetry_otlp",
+    "opentelemetry_sdk",
     "tonic",
-    "tower::",
+    "tower",
     "hyper",
+    "hyper_rustls",
+    "hyper_util",
     "h2",
     "reqwest",
     "rustls",
+    "rustls_platform_verifier",
 ];
 
 /// The SDK reports each step of its start at the level `INFO`.
@@ -75,10 +84,15 @@ where
         .with_filter(not_exporting(LevelFilter::INFO).and(filter_fn(|metadata| metadata.is_span())))
 }
 
-fn not_exporting(level: LevelFilter) -> Targets {
-    Targets::new()
-        .with_default(level)
-        .with_targets(EXPORT_TARGETS.map(|target| (target, LevelFilter::OFF)))
+fn not_exporting(level: LevelFilter) -> FilterFn<impl Fn(&Metadata<'_>) -> bool> {
+    filter_fn(move |metadata| *metadata.level() <= level && !is_exporting(metadata.target()))
+        .with_max_level_hint(level)
+}
+
+/// Not the filter `Targets`, which knows only prefixes: `h2` would hide a crate `h2o` as well.
+fn is_exporting(target: &str) -> bool {
+    let name = target.split("::").next().unwrap_or(target);
+    EXPORT_CRATES.contains(&name)
 }
 
 /// The level of logs, for the console and OpenTelemetry alike.
@@ -109,12 +123,26 @@ mod tests {
 
     #[test]
     fn exporting_is_not_reported() {
-        let filter = not_exporting(LevelFilter::TRACE);
-        for target in ["h2::client", "hyper_util::client", "tower::buffer::worker"] {
-            assert!(!filter.would_enable(target, &tracing::Level::ERROR));
+        for target in [
+            "h2::client",
+            "hyper_util::client",
+            "tower::buffer::worker",
+            "opentelemetry_sdk",
+            "opentelemetry-otlp",
+        ] {
+            assert!(is_exporting(target), "{target}");
         }
-        for target in ["tower_http::trace", "basket", "aspire_service_defaults"] {
-            assert!(filter.would_enable(target, &tracing::Level::TRACE));
+        for target in [
+            "tower_http::trace",
+            "basket",
+            "aspire_service_defaults",
+            // These only begin like one of the crates.
+            "hyperloop_shop::api",
+            "h2o_api",
+            "tonic_health",
+            "reqwest_middleware",
+        ] {
+            assert!(!is_exporting(target), "{target}");
         }
     }
 }
