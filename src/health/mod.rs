@@ -39,6 +39,7 @@ pub enum CheckKind {
 
 /// Outcome of one check.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct CheckResult {
     /// State the check found.
     pub status: HealthStatus,
@@ -84,18 +85,29 @@ impl From<HealthStatus> for CheckResult {
 
 /// Outcome of a run of checks.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct HealthReport {
-    /// Name and result of each check that ran, in registration order.
-    pub results: Vec<(String, CheckResult)>,
+    /// The checks that ran, in registration order.
+    pub entries: Vec<HealthReportEntry>,
+}
+
+/// One check in a [`HealthReport`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct HealthReportEntry {
+    /// Name the check was added with.
+    pub name: String,
+    /// What it found.
+    pub result: CheckResult,
 }
 
 impl HealthReport {
     /// The worst status among the results; healthy when no check ran.
     #[must_use]
     pub fn status(&self) -> HealthStatus {
-        self.results
+        self.entries
             .iter()
-            .map(|(_, result)| result.status)
+            .map(|entry| entry.result.status)
             .max()
             .unwrap_or(HealthStatus::Healthy)
     }
@@ -165,7 +177,7 @@ impl fmt::Debug for HealthChecks {
 }
 
 async fn run(checks: impl Iterator<Item = &Check>) -> HealthReport {
-    let results = join_all(checks.map(|check| async move {
+    let entries = join_all(checks.map(|check| async move {
         // The closure is called inside the guarded future: it can panic before it returns one.
         // A check is never polled again after a panic, and one with shared state that it leaves
         // broken has to notice that itself, as with any other caller.
@@ -176,10 +188,13 @@ async fn run(checks: impl Iterator<Item = &Check>) -> HealthReport {
                 CheckResult::unhealthy().with_description(panic_message(panic.as_ref()))
             });
         log(&check.name, &result);
-        (check.name.clone(), result)
+        HealthReportEntry {
+            name: check.name.clone(),
+            result,
+        }
     }))
     .await;
-    HealthReport { results }
+    HealthReport { entries }
 }
 
 /// The levels are those of .NET.

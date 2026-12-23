@@ -10,14 +10,20 @@ use super::{HealthChecks, HealthStatus};
 /// Serves the checks: `GET /health` runs all of them, `GET /alive` only the liveness checks.
 ///
 /// Responses are those of ASP.NET Core: the status as plain text, with code 503 when unhealthy
-/// and 200 otherwise. Merge the router into the application's:
+/// and 200 otherwise. Merge the router into the application's, before or after `with_state`:
 ///
 /// ```
 /// use aspire_service_defaults::health::{self, HealthChecks};
 ///
 /// let app: axum::Router = axum::Router::new().merge(health::router(HealthChecks::new()));
 /// ```
-pub fn router(checks: HealthChecks) -> Router {
+///
+/// The endpoints are there in every environment and need no authentication. The .NET template maps
+/// them only in development, for security reasons: keep them from the public where that matters.
+pub fn router<S>(checks: HealthChecks) -> Router<S>
+where
+    S: Clone + Send + Sync + 'static,
+{
     let all = Arc::new(checks);
     let live = Arc::clone(&all);
     Router::new()

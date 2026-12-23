@@ -47,17 +47,22 @@ impl ServiceDefaults {
     }
 
     /// Adds `/health` and `/alive` to the router, and telemetry to all its routes. Routes added
-    /// afterwards have no telemetry.
+    /// afterwards have no telemetry. For who can reach the two, see [`health::router`].
+    ///
+    /// [`health::router`]: crate::health::router
     ///
     /// # Panics
     ///
     /// Panics, as `axum` does, when the router already has one of these routes.
     #[cfg(feature = "axum")]
-    pub fn apply(
+    pub fn apply<S>(
         &self,
-        router: ::axum::Router,
+        router: ::axum::Router<S>,
         checks: crate::health::HealthChecks,
-    ) -> ::axum::Router {
+    ) -> ::axum::Router<S>
+    where
+        S: Clone + Send + Sync + 'static,
+    {
         router
             .merge(crate::health::router(checks))
             .layer(crate::axum::TelemetryLayer::new())
