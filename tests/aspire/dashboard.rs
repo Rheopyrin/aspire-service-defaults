@@ -5,9 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::{Duration, Instant, SystemTime};
 
-use rcgen::{
-    BasicConstraints, CertificateParams, CertifiedIssuer, ExtendedKeyUsagePurpose, IsCa, KeyPair,
-};
+use rcgen::{CertificateParams, ExtendedKeyUsagePurpose, IsCa, KeyPair, KeyUsagePurpose};
 use reqwest::blocking::Client;
 use serde_json::Value;
 use testcontainers::core::{ContainerPort, IntoContainerPort, WaitFor};
@@ -46,8 +44,8 @@ pub struct Dashboard {
     ui: u16,
     grpc: u16,
     http: u16,
-    /// The certificate authority behind the endpoints, if they use TLS.
-    authority: Option<CertificateDirectory>,
+    /// The certificate of the endpoints, if they use TLS.
+    certificate: Option<CertificateDirectory>,
     _container: Option<Container<GenericImage>>,
 }
 
@@ -66,7 +64,7 @@ impl Dashboard {
                 ui,
                 grpc,
                 http,
-                authority: None,
+                certificate: None,
                 _container: None,
             }
         })
@@ -75,7 +73,7 @@ impl Dashboard {
     pub fn with_tls() -> Arc<Self> {
         static SHARED: Mutex<Weak<Dashboard>> = Mutex::new(Weak::new());
         shared(&SHARED, || {
-            let (authority, certificate, key) = certificates();
+            let (directory, certificate, key) = development_certificate();
             let image = image()
                 .with_env_var("DOTNET_DASHBOARD_OTLP_ENDPOINT_URL", "https://+:18889")
                 .with_env_var("DOTNET_DASHBOARD_OTLP_HTTP_ENDPOINT_URL", "https://+:18890")
@@ -89,7 +87,7 @@ impl Dashboard {
                 )
                 .with_copy_to("/certificates/server.crt", certificate.into_bytes())
                 .with_copy_to("/certificates/server.key", key.into_bytes());
-            Self::start(image, Some(authority))
+            Self::start(image, Some(directory))
         })
     }
 
@@ -108,7 +106,7 @@ impl Dashboard {
 
     fn start(
         image: testcontainers::ContainerRequest<GenericImage>,
-        authority: Option<CertificateDirectory>,
+        certificate: Option<CertificateDirectory>,
     ) -> Self {
         let container = image
             .start()
@@ -125,7 +123,7 @@ impl Dashboard {
             ui: port(UI),
             grpc: port(GRPC),
             http: port(HTTP),
-            authority,
+            certificate,
             _container: Some(container),
         }
     }
@@ -138,7 +136,7 @@ impl Dashboard {
         };
         // An address instead of `localhost`, which resolves to IPv6 first and Docker does not
         // publish there.
-        match self.authority {
+        match self.certificate {
             Some(_) => format!("https://127.0.0.1:{port}"),
             None => format!("http://127.0.0.1:{port}"),
         }
@@ -146,9 +144,9 @@ impl Dashboard {
 
     /// The value for `SSL_CERT_DIR`.
     pub fn certificate_directory(&self) -> Option<&Path> {
-        self.authority
+        self.certificate
             .as_ref()
-            .map(|authority| authority.0.as_path())
+            .map(|directory| directory.0.as_path())
     }
 
     /// `/api/telemetry/{path}`; nothing until the dashboard knows the resource.
@@ -277,31 +275,33 @@ impl Drop for CertificateDirectory {
     }
 }
 
-/// A new authority in its directory, and the certificate and key it issued to the server.
-fn certificates() -> (CertificateDirectory, String, String) {
+/// A certificate like the development certificate of ASP.NET Core, which signs itself and is no
+/// authority: the directory an `AppHost` makes for it, the certificate and its key.
+fn development_certificate() -> (CertificateDirectory, String, String) {
     let now = SystemTime::now();
     let day = Duration::from_secs(24 * 60 * 60);
-    // macOS rejects servers whose certificate is valid for too long.
-    let limit = |params: &mut CertificateParams| {
-        params.not_before = (now - day).into();
-        params.not_after = (now + 30 * day).into();
-    };
-
-    let mut authority = CertificateParams::new([]).unwrap();
-    authority.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
-    limit(&mut authority);
-    let authority = CertifiedIssuer::self_signed(authority, KeyPair::generate().unwrap()).unwrap();
-
     let names = ["localhost", "127.0.0.1"].map(str::to_owned);
-    let mut server = CertificateParams::new(names).unwrap();
-    server.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
-    limit(&mut server);
+    let mut certificate = CertificateParams::new(names).unwrap();
+    certificate.is_ca = IsCa::ExplicitNoCa;
+    certificate.key_usages = vec![
+        KeyUsagePurpose::DigitalSignature,
+        KeyUsagePurpose::KeyEncipherment,
+    ];
+    certificate.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
+    // macOS rejects servers whose certificate is valid for too long.
+    certificate.not_before = (now - day).into();
+    certificate.not_after = (now + 30 * day).into();
     let key = KeyPair::generate().unwrap();
-    let server = server.signed_by(&key, &authority).unwrap();
+    let certificate = certificate.self_signed(&key).unwrap().pem();
 
     let name = format!("aspire-service-defaults-{}", std::process::id());
     let directory = CertificateDirectory(std::env::temp_dir().join(name));
     std::fs::create_dir_all(&directory.0).unwrap();
-    std::fs::write(directory.0.join("authority.pem"), authority.pem()).unwrap();
-    (directory, server.pem(), key.serialize_pem())
+    // Named by its thumbprint, with a link named by the hash of its subject, as OpenSSL wants it.
+    let file = directory
+        .0
+        .join("8CDC4A565543D9410B3DE12506B70B179BD6E8EC.pem");
+    std::fs::write(&file, &certificate).unwrap();
+    std::os::unix::fs::symlink(&file, directory.0.join("ce275665.0")).unwrap();
+    (directory, certificate, key.serialize_pem())
 }
