@@ -78,3 +78,8 @@ pub use reqwest;
 #[cfg(feature = "reqwest")]
 pub use reqwest_middleware;
 pub use shutdown::shutdown_signal;
+
+/// Compiles the code in the README.
+#[cfg(all(doctest, feature = "axum", feature = "reqwest"))]
+#[doc = include_str!("../README.md")]
+struct Readme;

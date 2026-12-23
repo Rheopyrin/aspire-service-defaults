@@ -5,9 +5,11 @@ edition = "2024"
 rust-version = "1.88"
 description = "Unofficial Rust analogue of the .NET Aspire ServiceDefaults project: OpenTelemetry, service discovery, health endpoints and a resilient HTTP client"
 license = "MIT OR Apache-2.0"
+readme = "README.md"
 repository = "https://github.com/Rheopyrin/aspire-service-defaults"
 keywords = ["aspire", "opentelemetry", "service-discovery", "health-check", "axum"]
 categories = ["web-programming", "network-programming"]
+exclude = ["/CLAUDE.md", "/examples/aspire/AppHost/bin", "/examples/aspire/AppHost/obj"]
 
 [features]
 default = ["axum", "reqwest"]
