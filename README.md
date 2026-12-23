@@ -1,5 +1,7 @@
 # aspire-service-defaults
 
+[![CI](https://github.com/Rheopyrin/aspire-service-defaults/actions/workflows/ci.yml/badge.svg)](https://github.com/Rheopyrin/aspire-service-defaults/actions/workflows/ci.yml)
+
 An unofficial Rust analogue of the `ServiceDefaults` project of .NET Aspire. It gives an [axum]
 service what every service of an Aspire application has: traces, metrics and logs in the dashboard,
 health endpoints, service discovery and a resilient HTTP client.
