@@ -3,6 +3,7 @@ use std::convert::Infallible;
 use axum::Router;
 use axum::body::{Body, Bytes};
 use axum::extract::State;
+use axum::http::header::LOCATION;
 use axum::http::{Request, StatusCode};
 use axum::response::{IntoResponse, Response};
 use futures_util::stream::{self, StreamExt};
@@ -19,6 +20,7 @@ const LONG: Duration = Duration::from_secs(60);
 enum Answer {
     Status(StatusCode),
     RetryAfter(&'static str),
+    Redirect(&'static str),
     Hang,
     /// Sends the headers at once and the body after the given time.
     SlowBody(Duration),
@@ -68,6 +70,7 @@ async fn answer(State(server): State<Server>, request: Request<Body>) -> Respons
         Answer::RetryAfter(value) => {
             (StatusCode::TOO_MANY_REQUESTS, [(RETRY_AFTER, value)]).into_response()
         }
+        Answer::Redirect(to) => (StatusCode::SEE_OTHER, [(LOCATION, to)]).into_response(),
         Answer::Hang => {
             sleep(LONG).await;
             StatusCode::OK.into_response()
@@ -171,6 +174,23 @@ async fn a_request_that_was_never_sent_goes_to_the_next_endpoint() {
     ])));
     let request = client.post("http://basket/").body("order");
     assert_eq!(request.send().await.unwrap().status(), 503);
+    assert_eq!(server.requests(), ["POST /  order"]);
+}
+
+/// Not wanted, but documented. If this fails, `reqwest` may tell the two connections apart now.
+#[tokio::test]
+async fn a_post_redirected_to_a_dead_address_is_sent_again() {
+    let server = Server::start([Answer::Redirect(REFUSING), OK]).await;
+    let request = build(builder()).post(&server.address).body("order");
+    assert_eq!(request.send().await.unwrap().status(), 200);
+    assert_eq!(server.requests(), ["POST /  order"; 2]);
+
+    let server = Server::start([Answer::Redirect(REFUSING)]).await;
+    let client = reqwest::Client::builder().no_proxy();
+    let client = client.redirect(reqwest::redirect::Policy::none());
+    let client = builder().build(client.build().unwrap());
+    let request = client.post(&server.address).body("order");
+    assert_eq!(request.send().await.unwrap().status(), 303);
     assert_eq!(server.requests(), ["POST /  order"]);
 }
 

@@ -122,8 +122,8 @@ fn is_transient(outcome: &Result<Response>) -> bool {
     }
 }
 
-/// Without a connection the server cannot have acted on the request. `reqwest` does not tell when it
-/// was the connection for a redirect that failed.
+/// Without a connection the server cannot have acted on the request. The exception is a failed
+/// connection for a redirect: `reqwest` reports it exactly like one for the request itself.
 fn was_not_sent(outcome: &Result<Response>) -> bool {
     matches!(outcome, Err(Error::Reqwest(error)) if error.is_connect())
 }

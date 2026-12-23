@@ -44,6 +44,15 @@
 //! - `http_client`, with the feature `reqwest` (on by default), is a [reqwest] client that resolves
 //!   such addresses itself, limits the time of a request, retries it, and passes the trace on.
 //!
+//! # Your own `tracing` setup
+//!
+//! [`ServiceDefaults::init`] and [`telemetry::init`] install the global `tracing` subscriber, so an
+//! application that already has one, or needs more layers, cannot use them. The other parts do without:
+//! the layer and the HTTP client record to the global meter provider and to the layer of
+//! `tracing-opentelemetry` in the application's subscriber. That must be version 0.34, the one this
+//! crate uses. With another one there is no error, but spans have no attributes and traces end at this
+//! service.
+//!
 //! # Versions
 //!
 //! Types of `axum`, `reqwest`, `reqwest-middleware` and `url` are part of this API, so a breaking
