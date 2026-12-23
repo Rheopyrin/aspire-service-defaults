@@ -100,14 +100,17 @@ impl Telemetry {
     /// Fails when telemetry could not be sent. Success is no proof that everything arrived: the
     /// OpenTelemetry SDK only logs traces and logs that the server rejected.
     pub fn shutdown(mut self) -> Result<(), TelemetryError> {
-        self.0.take().map_or(Ok(()), Providers::shut_down)
+        self.0
+            .take()
+            .map_or(Ok(()), |providers| providers.shut_down(SHUTDOWN_TIMEOUT))
     }
 }
 
 /// Does what [`shutdown`](Telemetry::shutdown) does, and logs the error.
 impl Drop for Telemetry {
     fn drop(&mut self) {
-        if let Some(Err(error)) = self.0.take().map(Providers::shut_down) {
+        let providers = self.0.take();
+        if let Some(Err(error)) = providers.map(|all| all.shut_down(SHUTDOWN_TIMEOUT)) {
             let source = error.source().map(ToString::to_string);
             tracing::warn!(source, "{error}");
         }
@@ -138,7 +141,7 @@ pub fn init(service_name: &str) -> Result<Telemetry, TelemetryError> {
     let logs = providers.exported.as_ref().map(|exported| &exported.logs);
     if let Err(error) = subscriber::install(&environment, tracer, logs) {
         // Nothing has been recorded, so there is nothing to lose.
-        let _ = providers.shut_down();
+        let _ = providers.shut_down(SHUTDOWN_TIMEOUT);
         return Err(TelemetryError::AlreadyInstalled(Box::new(error)));
     }
     global::set_tracer_provider(providers.traces.clone());
@@ -197,16 +200,16 @@ impl Providers {
 
     /// Shuts the providers down at the same time, so that a dead endpoint costs one timeout and
     /// not three. The limit is kept here because the meter provider ignores its own.
-    fn shut_down(self) -> Result<(), TelemetryError> {
+    fn shut_down(self, limit: Duration) -> Result<(), TelemetryError> {
         let Some(exported) = self.exported else {
             return Ok(());
         };
-        let deadline = Instant::now() + SHUTDOWN_TIMEOUT;
+        let deadline = Instant::now() + limit;
         let (traces, metrics, logs) = (self.traces, exported.metrics, exported.logs);
         let tasks: [Box<dyn FnOnce() -> OTelSdkResult + Send>; 3] = [
-            Box::new(move || traces.shutdown_with_timeout(SHUTDOWN_TIMEOUT)),
-            Box::new(move || metrics.shutdown_with_timeout(SHUTDOWN_TIMEOUT)),
-            Box::new(move || logs.shutdown_with_timeout(SHUTDOWN_TIMEOUT)),
+            Box::new(move || traces.shutdown_with_timeout(limit)),
+            Box::new(move || metrics.shutdown_with_timeout(limit)),
+            Box::new(move || logs.shutdown_with_timeout(limit)),
         ];
 
         let (sender, results) = mpsc::channel();
@@ -220,17 +223,67 @@ impl Providers {
         let mut outcome = Ok(());
         for _ in 0..count {
             let left = deadline.saturating_duration_since(Instant::now());
-            let result = match results.recv_timeout(left) {
-                Ok(Ok(())) => continue,
-                Ok(Err(OTelSdkError::Timeout(_))) | Err(_) => {
-                    TelemetryError::ShutdownTimeout(SHUTDOWN_TIMEOUT)
+            match results.recv_timeout(left) {
+                Ok(Ok(())) => {}
+                // The tracer provider hides a timeout inside another error, so the clock decides.
+                Ok(Err(error))
+                    if !matches!(error, OTelSdkError::Timeout(_)) && Instant::now() < deadline =>
+                {
+                    outcome = outcome.and(Err(TelemetryError::Shutdown(Box::new(error))));
                 }
-                Ok(Err(error)) => TelemetryError::Shutdown(Box::new(error)),
-            };
-            outcome = outcome.and(Err(result));
+                Ok(Err(_)) | Err(_) => outcome = Err(TelemetryError::ShutdownTimeout(limit)),
+            }
         }
         // The exports needed it until now.
         drop(exported.runtime);
         outcome
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use opentelemetry_sdk::trace::{Span, SpanData, SpanProcessor};
+
+    use super::*;
+
+    /// Uses up the time it gets, like the batch processor of a server that never answers.
+    #[derive(Debug)]
+    struct Hanging;
+
+    impl SpanProcessor for Hanging {
+        fn on_start(&self, _: &mut Span, _: &opentelemetry::Context) {}
+
+        fn on_end(&self, _: SpanData) {}
+
+        fn force_flush(&self) -> OTelSdkResult {
+            Ok(())
+        }
+
+        fn shutdown_with_timeout(&self, timeout: Duration) -> OTelSdkResult {
+            std::thread::sleep(timeout);
+            Err(OTelSdkError::Timeout(timeout))
+        }
+    }
+
+    #[test]
+    fn a_timeout_is_always_reported_as_one() {
+        let limit = Duration::from_millis(10);
+        // Which of the two notices first is a matter of chance.
+        for _ in 0..20 {
+            let traces = SdkTracerProvider::builder().with_span_processor(Hanging);
+            let providers = Providers {
+                traces: traces.build(),
+                exported: Some(Exported {
+                    metrics: SdkMeterProvider::builder().build(),
+                    logs: SdkLoggerProvider::builder().build(),
+                    runtime: None,
+                }),
+            };
+            let error = providers.shut_down(limit).unwrap_err();
+            assert!(
+                matches!(error, TelemetryError::ShutdownTimeout(_)),
+                "{error:?}"
+            );
+        }
     }
 }
