@@ -51,7 +51,7 @@
 //! the layer and the HTTP client record to the global meter provider and to the layer of
 //! `tracing-opentelemetry` in the application's subscriber. That must be version 0.34, the one this
 //! crate uses. With another one there is no error, but spans have no attributes and traces end at this
-//! service.
+//! service. What health checks do stays out of the traces only with a parent-based sampler.
 //!
 //! # Versions
 //!

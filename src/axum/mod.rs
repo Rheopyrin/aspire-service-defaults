@@ -42,10 +42,13 @@ const HTTP_SERVER_ACTIVE_REQUESTS: &str = "http.server.active_requests";
 ///
 /// The span continues the trace of the caller and is the parent of the spans and logs of the
 /// handlers and of streamed response bodies. A request ends, for the span and both metrics, when the
-/// last of its response body goes to the server, or when the client disconnects.
+/// last of its response body goes to the server, or when the client disconnects. A WebSocket counts
+/// as finished at the handshake: an open one is not among the active requests.
 ///
 /// Requests to `/health` and `/alive`, and all below them, have metrics but no span, and neither has
-/// what they call: health checks start no traces.
+/// what they call: health checks start no traces. Without [`telemetry::init`](crate::telemetry::init)
+/// the latter needs a sampler that follows the parent, such as `Sampler::ParentBased` of the
+/// OpenTelemetry SDK; `Sampler::AlwaysOn` traces what a check does.
 ///
 /// `server.address` and `url.scheme` are those of the request as it arrived. Headers of a proxy, such
 /// as `Forwarded` and `X-Forwarded-Host`, are ignored.

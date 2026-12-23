@@ -33,7 +33,8 @@ pub(super) fn end_with_body(
     let (parts, inner) = response.into_parts();
     let length = parts.headers.get(CONTENT_LENGTH);
     let left = length.and_then(|length| length.to_str().ok()?.parse().ok());
-    // The server drops the body of these without a look at it.
+    // These have no body, and the server drops one without a look at it. Only over HTTP/2 it sends
+    // what a handler wrongly gives a 204, and the request has ended before that.
     let bodiless = is_head
         || parts.status.is_informational()
         || matches!(

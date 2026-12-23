@@ -8,6 +8,8 @@ This project is not affiliated with or endorsed by Microsoft. .NET Aspire is a t
 
 ```sh
 cargo add aspire-service-defaults
+cargo add axum
+cargo add tokio --features full
 ```
 
 ## A service
@@ -66,7 +68,7 @@ The parts also work on their own.
 - `telemetry` sends the spans and events of `tracing`, and metrics of the crate `opentelemetry`, over
   OTLP, by gRPC or HTTP. Without `OTEL_EXPORTER_OTLP_ENDPOINT` only the console output remains.
 - `axum::TelemetryLayer` gives each request a span and records its duration and the number of active
-  requests. A request lasts until its response body is sent.
+  requests. A request lasts until its response body is sent, a WebSocket only until the handshake.
 - `health` serves `/health`, which runs all checks, and `/alive`, which runs only the liveness checks.
 - `discovery` reads the variables `services__*` and `ConnectionStrings__*`, and resolves addresses such
   as `https+http://catalog`, `http://_admin.catalog` and `https://catalog`.
@@ -79,8 +81,8 @@ The parts also work on their own.
 | Logs, `RUST_LOG` | `info` |
 | Spans | level `INFO` and above, whatever `RUST_LOG` says |
 | Shutdown of the telemetry | 5 s at most |
-| HTTP client: total time of a request, retries included | 30 s |
-| HTTP client: time of an attempt | 10 s |
+| HTTP client: total time until the response headers arrive, retries included | 30 s |
+| HTTP client: time of an attempt until the response headers arrive | 10 s |
 | HTTP client: retries | 3, exponential from 2 s with jitter, or as `Retry-After` says |
 | HTTP client: retried | transport errors, timeouts, statuses 408, 429 and 500 or above |
 | HTTP client: methods | idempotent ones; others only when no connection could be made |
@@ -93,6 +95,8 @@ The parts also work on their own.
   template maps them only in development. Keep them from the public where that matters.
 - **Health requests are not traced**, nor is what a check calls, even with the sampler `always_on`. They
   are in the metrics. A service that a check calls and that samples everything still has its own span.
+  In an application that does not use `init`, what a check calls stays out of the traces only with a
+  parent-based sampler.
 - **HTTPS.** With the AppHost profile `https` the telemetry goes to an endpoint with the development
   certificate of .NET. This crate trusts what Aspire puts into `SSL_CERT_DIR`, but Aspire sets that only
   when the system trusts the certificate (`dotnet dev-certs https --trust`). Otherwise no telemetry
