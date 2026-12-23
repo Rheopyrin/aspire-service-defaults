@@ -5,9 +5,9 @@
 //!
 //! ```no_run
 //! # use aspire_service_defaults::discovery::ServiceDiscovery;
-//! # use aspire_service_defaults::http_client::HttpClientBuilder;
+//! # use aspire_service_defaults::http_client::{self, HttpClientBuilder};
 //! # async fn run(discovery: ServiceDiscovery) -> Result<(), Box<dyn std::error::Error>> {
-//! let client = HttpClientBuilder::new(discovery).build(reqwest::Client::new());
+//! let client = HttpClientBuilder::new(discovery).build(http_client::reqwest_client()?);
 //! let response = client.get("https+http://basket/items").send().await?;
 //! # Ok(())
 //! # }
@@ -51,23 +51,34 @@
 //! }
 //! ```
 //!
-//! # Cargo features
+//! # Telemetry
 //!
-//! TLS and the other optional parts of `reqwest` come from the features of the application's own
-//! `reqwest` dependency. `RequestBuilder::json`, `query`, `form` and `multipart` need the feature
-//! of that name on the application's `reqwest-middleware` dependency.
+//! Each attempt has its own client span and its own value in the metric
+//! `http.client.request.duration`, and sends the trace on in `traceparent`, `tracestate` and
+//! `baggage`. Credentials and query values of the URL are left out of the span. Create the client
+//! after [`telemetry::init`](crate::telemetry::init), which sets the meter provider.
+//!
+//! # TLS
+//!
+//! TLS is `rustls` with `aws-lc`. [`reqwest_client`] also trusts the certificates in
+//! `SSL_CERT_DIR`, where Aspire puts its development certificate; a client the application builds
+//! itself may not.
 
 mod backoff;
 mod resilience;
+mod telemetry;
 #[cfg(test)]
 mod tests;
 
 use std::time::Duration;
 
+use opentelemetry::global;
 pub use reqwest_middleware::{ClientWithMiddleware, Error, RequestBuilder};
 
-use crate::discovery::{DiscoveryError, ServiceDiscovery};
+use crate::discovery::{DiscoveryError, Environment, ServiceDiscovery};
+use crate::tls;
 use resilience::Resilience;
+use telemetry::Telemetry;
 
 /// Why a request failed before or besides `reqwest`; found inside [`Error::Middleware`].
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -88,6 +99,18 @@ impl From<HttpClientError> for Error {
     fn from(error: HttpClientError) -> Self {
         Self::middleware(error)
     }
+}
+
+/// A `reqwest` client that trusts the public certificate authorities and the certificates in
+/// `SSL_CERT_DIR` and `SSL_CERT_FILE`, so that it can call other Aspire services over HTTPS.
+///
+/// # Errors
+///
+/// Fails when TLS cannot be set up, for example because of a malformed certificate.
+pub fn reqwest_client() -> Result<reqwest::Client, reqwest::Error> {
+    reqwest::Client::builder()
+        .tls_certs_merge(tls::extra_roots(&Environment::from_env()))
+        .build()
 }
 
 /// Settings of the HTTP client; the defaults are those of .NET.
@@ -152,6 +175,7 @@ impl HttpClientBuilder {
     pub fn build(self, client: reqwest::Client) -> ClientWithMiddleware {
         reqwest_middleware::ClientBuilder::new(client)
             .with(Resilience::new(self))
+            .with(Telemetry::new(&global::meter(env!("CARGO_PKG_NAME"))))
             .build()
     }
 }
