@@ -4,6 +4,7 @@
 //!   environment variables and resolves addresses such as `https+http://basket`.
 //! - [`health`] holds health checks and, with the feature `axum` (on by default), serves them at
 //!   `/health` and `/alive`.
+//! - [`telemetry`] sends the spans and events of `tracing`, and metrics, over OTLP.
 //! - `http_client`, with the feature `reqwest` (on by default), is a [reqwest] client that resolves
 //!   such addresses itself, limits the time of a request and retries it.
 //!
@@ -46,3 +47,5 @@ pub mod discovery;
 pub mod health;
 #[cfg(feature = "reqwest")]
 pub mod http_client;
+pub mod telemetry;
+mod tls;

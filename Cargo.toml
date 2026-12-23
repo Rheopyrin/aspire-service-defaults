@@ -2,40 +2,64 @@
 name = "aspire-service-defaults"
 version = "0.1.0"
 edition = "2024"
-description = "Unofficial Rust analogue of the .NET Aspire ServiceDefaults project: service discovery, health endpoints and a resilient HTTP client"
+description = "Unofficial Rust analogue of the .NET Aspire ServiceDefaults project: OpenTelemetry, service discovery, health endpoints and a resilient HTTP client"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/Rheopyrin/aspire-service-defaults"
-keywords = ["aspire", "service-discovery", "health-check", "axum", "microservices"]
+keywords = ["aspire", "opentelemetry", "service-discovery", "health-check", "axum"]
 categories = ["web-programming", "network-programming"]
 
 [features]
 default = ["axum", "reqwest"]
-# The router with `/health` and `/alive`.
-axum = ["dep:axum"]
-# The HTTP client. Turns on no TLS backend: the application chooses one with the features of its
-# own `reqwest` dependency.
+# The router with `/health` and `/alive` and the telemetry of the server.
+axum = [
+    "dep:axum",
+    "dep:http",
+]
+# The HTTP client. The crate `reqwest` itself is always there: the OTLP exporter needs it.
 reqwest = [
     "dep:async-trait",
     "dep:fastrand",
     "dep:http",
     "dep:httpdate",
-    "dep:reqwest",
     "dep:reqwest-middleware",
-    "dep:tokio",
 ]
 
 [dependencies]
 async-trait = { version = "0.1.92", optional = true }
-axum = { version = "0.8.9", default-features = false, optional = true }
+axum = { version = "0.8.9", default-features = false, features = ["matched-path"], optional = true }
 fastrand = { version = "2.5.0", optional = true }
 futures-util = { version = "0.3.34", default-features = false, features = ["std"] }
 http = { version = "1.6.0", optional = true }
 httpdate = { version = "1.0.4", optional = true }
-reqwest = { version = "0.13.5", default-features = false, optional = true }
+opentelemetry = "0.33.1"
+opentelemetry-appender-tracing = "0.33.1"
+opentelemetry-instrumentation-tokio = "0.3.0"
+opentelemetry-otlp = { version = "0.33.1", default-features = false, features = [
+    "grpc-tonic",
+    "http-proto",
+    "internal-logs",
+    "logs",
+    "metrics",
+    "reqwest-blocking-client",
+    "tls-aws-lc",
+    "tls-webpki-roots",
+    "trace",
+] }
+opentelemetry_sdk = "0.33.1"
+reqwest = { version = "0.13.5", default-features = false, features = ["blocking", "rustls"] }
 reqwest-middleware = { version = "0.5.2", default-features = false, optional = true }
+rustls = { version = "0.23.49", default-features = false, features = ["std"] }
+rustls-native-certs = "0.8.5"
 thiserror = "2.0.21"
-tokio = { version = "1.55.0", features = ["time"], optional = true }
+tokio = { version = "1.55.0", features = ["rt-multi-thread", "time"] }
+tracing = "0.1.45"
+tracing-opentelemetry = "0.34.0"
+tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
 url = "2.5.9"
+
+# Elsewhere the public roots come from the operating system whatever `SSL_CERT_DIR` says.
+[target.'cfg(all(unix, not(target_vendor = "apple")))'.dependencies]
+webpki-root-certs = "1.0.12"
 
 [dev-dependencies]
 axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio"] }

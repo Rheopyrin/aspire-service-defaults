@@ -14,6 +14,12 @@ impl Environment {
             .collect()
     }
 
+    /// The value of a variable; one with a blank value counts as absent.
+    pub(crate) fn get(&self, name: &str) -> Option<&str> {
+        let value = self.0.get(name)?.trim();
+        (!value.is_empty()).then_some(value)
+    }
+
     pub(crate) fn iter(&self) -> impl Iterator<Item = (&str, &str)> {
         self.0
             .iter()

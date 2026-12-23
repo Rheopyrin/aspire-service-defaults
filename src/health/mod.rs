@@ -1,4 +1,6 @@
 //! Health checks, modelled on ASP.NET Core's.
+//!
+//! Checks that are not healthy are logged each time they run, with their name and description.
 
 #[cfg(feature = "axum")]
 mod router;
@@ -173,10 +175,25 @@ async fn run(checks: impl Iterator<Item = &Check>) -> HealthReport {
             .unwrap_or_else(|panic| {
                 CheckResult::unhealthy().with_description(panic_message(panic.as_ref()))
             });
+        log(&check.name, &result);
         (check.name.clone(), result)
     }))
     .await;
     HealthReport { results }
+}
+
+/// The levels are those of .NET.
+fn log(name: &str, result: &CheckResult) {
+    let description = result.description.as_deref();
+    match result.status {
+        HealthStatus::Healthy => {}
+        HealthStatus::Degraded => {
+            tracing::warn!(check = name, description, "health check is degraded");
+        }
+        HealthStatus::Unhealthy => {
+            tracing::error!(check = name, description, "health check is unhealthy");
+        }
+    }
 }
 
 fn panic_message(panic: &(dyn Any + Send)) -> String {
