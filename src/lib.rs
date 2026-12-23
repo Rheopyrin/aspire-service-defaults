@@ -40,6 +40,12 @@
 //! - `http_client`, with the feature `reqwest` (on by default), is a [reqwest] client that resolves
 //!   such addresses itself, limits the time of a request, retries it, and passes the trace on.
 //!
+//! # Versions
+//!
+//! Types of `axum`, `reqwest`, `reqwest-middleware` and `url` are part of this API, so a breaking
+//! release of one of them is a breaking release of this crate. With the feature `reqwest` the crate
+//! exports the two clients it was built with as `reqwest` and `reqwest_middleware`.
+//!
 //! [reqwest]: https://docs.rs/reqwest
 
 #[cfg(feature = "axum")]
@@ -53,3 +59,7 @@ pub mod telemetry;
 mod tls;
 
 pub use defaults::ServiceDefaults;
+#[cfg(feature = "reqwest")]
+pub use reqwest;
+#[cfg(feature = "reqwest")]
+pub use reqwest_middleware;

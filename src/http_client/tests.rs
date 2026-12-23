@@ -111,6 +111,8 @@ async fn returns_the_last_response_after_three_retries() {
 
     let times = script.times();
     assert_eq!(times.len(), 4);
+    // The waits add up to a value the random number of the last one alone decides.
+    assert!((5.67..11.44).contains(&times[3]), "{times:?}");
     // The bounds of the formula for a random number of 0 and of 1.
     for (wait, bounds) in
         times
@@ -156,7 +158,7 @@ async fn retries_only_idempotent_methods_unless_told_otherwise() {
     ] {
         for all in [false, true] {
             let script = Script::new([Reply::Status(503), Reply::Status(200)]);
-            let client = script.client(builder().retry_unsafe_methods(all));
+            let client = script.client(builder().retry_non_idempotent_methods(all));
             let request = client.request(method.clone(), "http://basket/");
             request.send().await.unwrap();
             let expected = if idempotent || all { 2 } else { 1 };
@@ -171,6 +173,28 @@ async fn no_retries_when_set_to_zero() {
     let client = script.client(builder().max_retries(0));
     client.get("http://basket/").send().await.unwrap();
     assert_eq!(script.times().len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_largest_settings_do_not_overflow() {
+    let mut replies = vec![Reply::Status(503); 20];
+    replies.push(Reply::Status(200));
+    let script = Script::new(replies);
+    let unlimited = builder()
+        .total_timeout(Duration::MAX)
+        .attempt_timeout(Duration::MAX)
+        .max_retries(u32::MAX);
+    let client = script.client(unlimited.clone().base_delay(Duration::ZERO));
+    let request = client.get("http://basket/").timeout(Duration::MAX);
+    assert_eq!(request.send().await.unwrap().status(), 200);
+    assert_eq!(script.times().len(), 21);
+
+    let script = Script::new([Reply::Status(503)]);
+    let limited = unlimited.total_timeout(Duration::from_secs(30));
+    let client = script.client(limited.base_delay(Duration::MAX));
+    let error = client.get("http://basket/").send().await.unwrap_err();
+    let expected = HttpClientError::TotalTimeout(Duration::from_secs(30));
+    assert_eq!(own_error(&error), &expected);
 }
 
 #[tokio::test(start_paused = true)]

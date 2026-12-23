@@ -161,6 +161,19 @@ async fn a_refused_connection_falls_back_to_the_next_endpoint() {
     assert_eq!(response.status(), 200);
 }
 
+/// Whatever the method: nothing was sent, so nothing can happen twice. An answer ends that.
+#[tokio::test]
+async fn a_request_that_was_never_sent_goes_to_the_next_endpoint() {
+    let server = Server::start([UNAVAILABLE]).await;
+    let client = build(HttpClientBuilder::new(discovery(&[
+        REFUSING,
+        &server.address,
+    ])));
+    let request = client.post("http://basket/").body("order");
+    assert_eq!(request.send().await.unwrap().status(), 503);
+    assert_eq!(server.requests(), ["POST /  order"]);
+}
+
 #[tokio::test]
 async fn a_refused_connection_is_an_error_of_reqwest_in_the_end() {
     let client = build(builder());
@@ -191,7 +204,7 @@ async fn post_is_sent_again_only_with_the_option() {
     assert_eq!(server.requests(), ["POST /  order"]);
 
     let server = Server::start([UNAVAILABLE, OK]).await;
-    let client = build(builder().retry_unsafe_methods(true));
+    let client = build(builder().retry_non_idempotent_methods(true));
     let request = client.post(&server.address).body("order");
     assert_eq!(request.send().await.unwrap().status(), 200);
     assert_eq!(server.requests(), ["POST /  order"; 2]);
@@ -200,7 +213,7 @@ async fn post_is_sent_again_only_with_the_option() {
 #[tokio::test]
 async fn a_streamed_body_is_sent_once() {
     let server = Server::start([UNAVAILABLE]).await;
-    let client = build(builder().retry_unsafe_methods(true));
+    let client = build(builder().retry_non_idempotent_methods(true));
     let chunks = stream::iter(["a", "b"]).map(Ok::<_, Infallible>);
     let request = client.put(&server.address);
     let request = request.body(reqwest::Body::wrap_stream(chunks));

@@ -20,9 +20,13 @@
 //! `Retry-After` header. When the retries are used up, the last response or error is returned.
 //! Each attempt goes to the next configured endpoint of the service.
 //!
-//! Only idempotent methods are retried by default, see
-//! [`retry_unsafe_methods`](HttpClientBuilder::retry_unsafe_methods). A request whose body is a
-//! stream cannot be sent twice and is never retried.
+//! Only idempotent methods are retried after all of these. Others, such as POST and PATCH, are by
+//! default sent again only when no connection could be made, because then the server got nothing;
+//! see [`retry_non_idempotent_methods`](HttpClientBuilder::retry_non_idempotent_methods). One case
+//! looks the same though the server did get the request: it answered with a redirect to a server
+//! that cannot be reached. Where that matters, turn redirects off in the [`reqwest::Client`].
+//!
+//! A request whose body is a stream cannot be sent twice and is never retried.
 //!
 //! # Timeouts
 //!
@@ -35,7 +39,8 @@
 //!
 //! Errors of `reqwest` arrive as [`Error::Reqwest`], those of this module as
 //! [`Error::Middleware`] holding an [`HttpClientError`]. `Error::is_timeout` knows only the
-//! former:
+//! former. An error of `reqwest` prints the URL of the request with its query, so mind secrets
+//! there before logging it.
 //!
 //! ```
 //! use aspire_service_defaults::http_client::{Error, HttpClientError};
@@ -122,7 +127,7 @@ pub struct HttpClientBuilder {
     attempt_timeout: Duration,
     max_retries: u32,
     base_delay: Duration,
-    retry_unsafe_methods: bool,
+    retry_non_idempotent_methods: bool,
 }
 
 impl HttpClientBuilder {
@@ -134,7 +139,7 @@ impl HttpClientBuilder {
             attempt_timeout: Duration::from_secs(10),
             max_retries: 3,
             base_delay: Duration::from_secs(2),
-            retry_unsafe_methods: false,
+            retry_non_idempotent_methods: false,
         }
     }
 
@@ -163,10 +168,11 @@ impl HttpClientBuilder {
         self
     }
 
-    /// Also retries methods that are not idempotent, such as POST and PATCH, as .NET does. Off by
-    /// default: a server that failed late may have done the work already, and does it again.
-    pub fn retry_unsafe_methods(mut self, retry: bool) -> Self {
-        self.retry_unsafe_methods = retry;
+    /// Retries methods that are not idempotent, such as POST and PATCH, after every failure, as .NET
+    /// does. Off by default, which leaves only failed connections: a server that failed late may
+    /// have done the work already, and does it again.
+    pub fn retry_non_idempotent_methods(mut self, retry: bool) -> Self {
+        self.retry_non_idempotent_methods = retry;
         self
     }
 

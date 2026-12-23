@@ -37,8 +37,8 @@ impl Resilience {
         let deadline = request
             .timeout()
             .and_then(|timeout| Instant::now().checked_add(*timeout));
-        let may_retry = settings.retry_unsafe_methods || request.method().is_idempotent();
-        let mut retries = if may_retry { settings.max_retries } else { 0 };
+        let repeatable = settings.retry_non_idempotent_methods || request.method().is_idempotent();
+        let mut retries = settings.max_retries;
         let mut backoff = Backoff::new(settings.base_delay);
 
         loop {
@@ -61,7 +61,12 @@ impl Resilience {
                 .unwrap_or_else(|_| {
                     Err(HttpClientError::AttemptTimeout(settings.attempt_timeout).into())
                 });
-            let Some(replay) = replay.filter(|_| is_transient(&outcome)) else {
+            let may_retry = if repeatable {
+                is_transient(&outcome)
+            } else {
+                was_not_sent(&outcome)
+            };
+            let Some(replay) = replay.filter(|_| may_retry) else {
                 return outcome;
             };
 
@@ -109,6 +114,12 @@ fn is_transient(outcome: &Result<Response>) -> bool {
             Some(HttpClientError::AttemptTimeout(_))
         ),
     }
+}
+
+/// Without a connection the server cannot have acted on the request. `reqwest` does not tell when it
+/// was the connection for a redirect that failed.
+fn was_not_sent(outcome: &Result<Response>) -> bool {
+    matches!(outcome, Err(Error::Reqwest(error)) if error.is_connect())
 }
 
 /// The backoff advances even when the server's `Retry-After` takes its place, as in Polly.
