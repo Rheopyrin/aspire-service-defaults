@@ -101,6 +101,15 @@ fn a_service_starts_without_certificates() {
 }
 
 #[test]
+fn an_unknown_sampler_is_warned_about_once() {
+    let sampler = ("OTEL_TRACES_SAMPLER".to_owned(), "nonsense".to_owned());
+    let exit = Service::start(&[sampler]).stop();
+    assert!(exit.status.success(), "{}", exit.output);
+    let warnings = exit.output.matches("Unrecognized sampler type").count();
+    assert_eq!(warnings, 1, "{}", exit.output);
+}
+
+#[test]
 fn a_malformed_endpoint_is_an_error_and_no_panic() {
     for protocol in Protocol::BOTH {
         let (status, output) = Service::fail(&exporting("bad", "http://[", protocol));

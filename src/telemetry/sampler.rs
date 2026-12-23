@@ -7,6 +7,7 @@ use opentelemetry::{Context, KeyValue};
 use opentelemetry_sdk::trace::{
     Config, IdGenerator, RandomIdGenerator, SamplingDecision, SamplingResult, ShouldSample,
 };
+use tracing::Dispatch;
 
 /// Marks a context in which nothing is traced.
 #[derive(Debug)]
@@ -36,7 +37,9 @@ pub(super) struct Sampler(pub(super) Box<dyn ShouldSample>);
 impl Sampler {
     /// The sampler the SDK reads from `OTEL_TRACES_SAMPLER`.
     pub(super) fn from_env() -> Self {
-        Self(Config::default().sampler)
+        // The provider's builder reads the variables too, and has warned of what is wrong with them.
+        let config = tracing::dispatcher::with_default(&Dispatch::none(), Config::default);
+        Self(config.sampler)
     }
 }
 

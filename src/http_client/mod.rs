@@ -129,9 +129,10 @@ impl From<HttpClientError> for Error {
 ///
 /// Fails when TLS cannot be set up.
 pub fn reqwest_client() -> Result<reqwest::Client, reqwest::Error> {
-    reqwest::Client::builder()
-        .tls_certs_merge(tls::extra_roots(&Environment::from_env()))
-        .build()
+    let mut roots = tls::extra_roots(&Environment::from_env());
+    tls::build_client(&mut roots, |roots| {
+        reqwest::Client::builder().tls_certs_merge(roots).build()
+    })
 }
 
 /// Settings of the HTTP client; the defaults are those of .NET, except that methods that are not

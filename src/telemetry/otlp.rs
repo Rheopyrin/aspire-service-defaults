@@ -1,7 +1,7 @@
 //! The exporters. The SDK reads most `OTEL_EXPORTER_OTLP_*` variables itself; here is only what it
 //! leaves out or gets wrong.
 
-use std::cell::LazyCell;
+use std::cell::{LazyCell, RefCell};
 use std::io;
 use std::time::Duration;
 
@@ -124,7 +124,7 @@ macro_rules! exporter {
             Transport::Http => $exporter::builder()
                 .with_http()
                 .with_protocol(Protocol::HttpBinary)
-                .with_http_client(http_client($environment, $signal, Vec::clone($roots))?)
+                .with_http_client(http_client($environment, $signal, $roots)?)
                 .build(),
         }
         .map_err(TelemetryError::exporter)?
@@ -145,7 +145,7 @@ impl Exporters {
         // Loaded once for all signals: it takes seconds from a macOS keychain, and warns of what is
         // wrong with a certificate.
         let tls = LazyCell::new(grpc_tls);
-        let roots = LazyCell::new(|| tls::extra_roots(environment));
+        let roots = LazyCell::new(|| RefCell::new(tls::extra_roots(environment)));
         let (traces, metrics, logs) = {
             let runtime = runtime.as_ref().and_then(|runtime| runtime.0.as_ref());
             let _entered = runtime.map(Runtime::enter);
@@ -177,21 +177,24 @@ fn grpc_tls() -> ClientTlsConfig {
 
 /// The client is built here and not by the SDK: that one ignores `SSL_CERT_DIR` on macOS, and
 /// becomes an asynchronous one, which panics on the export threads, when another crate turns on the
-/// feature for it.
+/// feature for it. What it finds wrong with `roots` is gone for the next signal.
 fn http_client(
     environment: &Environment,
     signal: Signal,
-    roots: Vec<Certificate>,
+    roots: &RefCell<Vec<Certificate>>,
 ) -> Result<reqwest::blocking::Client, TelemetryError> {
-    let builder = reqwest::blocking::Client::builder()
-        .timeout(signal.timeout(environment))
-        .tls_certs_merge(roots);
-    // Building a blocking client on a thread of a runtime panics.
-    std::thread::Builder::new()
-        .spawn(move || builder.build())?
-        .join()
-        .map_err(|_| io::Error::other("the thread building the HTTP client panicked"))?
-        .map_err(TelemetryError::exporter)
+    let timeout = signal.timeout(environment);
+    tls::build_client(&mut roots.borrow_mut(), |roots| {
+        let builder = reqwest::blocking::Client::builder()
+            .timeout(timeout)
+            .tls_certs_merge(roots);
+        // Building a blocking client on a thread of a runtime panics.
+        std::thread::Builder::new()
+            .spawn(move || builder.build())?
+            .join()
+            .map_err(|_| io::Error::other("the thread building the HTTP client panicked"))?
+            .map_err(TelemetryError::exporter)
+    })
 }
 
 #[cfg(test)]
