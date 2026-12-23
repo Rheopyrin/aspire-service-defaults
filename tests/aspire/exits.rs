@@ -93,7 +93,10 @@ fn a_service_starts_without_certificates() {
         let service = Service::start(&variables);
         assert_eq!(service.get("/items/1").0, 200);
         let exit = service.stop();
+        assert!(exit.status.success(), "{}", exit.output);
         assert!(exit.took < LIMIT, "{protocol:?}: {:?}", exit.took);
+        let warning = "could not be loaded";
+        assert!(exit.output.contains(warning), "{}", exit.output);
     }
 }
 

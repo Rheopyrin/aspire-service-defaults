@@ -6,6 +6,9 @@ mod exits;
 mod runtimes;
 mod service;
 
+use std::io::{BufRead, BufReader, Write};
+use std::net::TcpListener;
+use std::sync::mpsc;
 use std::time::Duration;
 
 use dashboard::{API_KEY, Dashboard, Protocol, Span, attribute, wait_for};
@@ -178,6 +181,42 @@ fn an_export_does_not_cause_the_next() {
     }
 }
 
+/// What is not sampled is not sent, and the next service is told.
+#[test]
+fn the_sampler_can_be_set() {
+    let dashboard = Dashboard::plain();
+    let catalog = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", catalog.local_addr().unwrap());
+    let (sender, received) = mpsc::channel();
+    std::thread::spawn(move || {
+        let (mut connection, _) = catalog.accept().unwrap();
+        let lines = BufReader::new(connection.try_clone().unwrap()).lines();
+        let head: Vec<_> = lines
+            .map(Result::unwrap)
+            .take_while(|line| !line.is_empty())
+            .collect();
+        let answer = b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n";
+        connection.write_all(answer).unwrap();
+        sender.send(head).unwrap();
+    });
+
+    let name = unique("unsampled");
+    let more = [
+        ("OTEL_TRACES_SAMPLER", "always_off"),
+        ("services__catalog__http__0", url.as_str()),
+    ];
+    let service = Service::exporting_to(&dashboard, Protocol::Grpc, &name, &more);
+    assert_eq!(service.get("/orders/7").0, 200);
+    assert!(service.stop().status.success());
+
+    let head = received.recv_timeout(Duration::from_secs(60)).unwrap();
+    let mut headers = head.iter().filter_map(|line| line.split_once(": "));
+    let (_, parent) = headers.find(|(name, _)| *name == "traceparent").unwrap();
+    assert!(parent.ends_with("-00"), "{parent}");
+    assert!(!dashboard.logs(&name).is_empty());
+    assert!(dashboard.spans(&name).is_empty());
+}
+
 #[test]
 fn metrics_have_the_attributes_of_the_conventions() {
     for (protocol, receiver) in [
@@ -224,6 +263,7 @@ fn metrics_have_the_attributes_of_the_conventions() {
         let received = server.wait_until(received, Duration::from_secs(60));
         runtime.block_on(received).unwrap();
         drop(shop);
-        runtime.block_on(server.shutdown()).unwrap();
+        let end = async { tokio::time::timeout(Duration::from_secs(60), server.shutdown()).await };
+        runtime.block_on(end).unwrap().unwrap();
     }
 }

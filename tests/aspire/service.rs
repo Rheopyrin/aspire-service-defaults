@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use reqwest::blocking::Client;
@@ -90,9 +91,7 @@ pub struct Exit {
 impl Service {
     /// Runs a service that cannot start, and returns how it ended and what it wrote.
     pub fn fail(variables: &[(String, String)]) -> (ExitStatus, String) {
-        let output = command(variables).output().unwrap();
-        let text = [output.stdout, output.stderr].concat();
-        (output.status, String::from_utf8(text).unwrap())
+        run(&mut command(variables))
     }
 
     /// Starts with only these variables, and waits until the service listens.
@@ -176,6 +175,34 @@ impl Drop for Service {
     }
 }
 
+/// Runs a process to its end, and returns how it ended and what it wrote. One that does not end in
+/// time is killed.
+pub fn run(command: &mut Command) -> (ExitStatus, String) {
+    /// Kills the process also when the test gives up on it.
+    struct Running(Child);
+
+    impl Drop for Running {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    let command = command.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut running = Running(command.spawn().unwrap());
+    let output = Arc::default();
+    let readers = [
+        collect(running.0.stdout.take().unwrap(), &output),
+        collect(running.0.stderr.take().unwrap(), &output),
+    ];
+    let status = wait_for("end of the process", || running.0.try_wait().unwrap());
+    for reader in readers {
+        reader.join().unwrap();
+    }
+    let output = output.lock().unwrap().clone();
+    (status, output)
+}
+
 fn command(variables: &[(String, String)]) -> Command {
     let mut command = Command::new(&*EXECUTABLE);
     command
@@ -187,7 +214,7 @@ fn command(variables: &[(String, String)]) -> Command {
     command
 }
 
-pub fn collect(stream: impl Read + Send + 'static, output: &Arc<Mutex<String>>) {
+pub fn collect(stream: impl Read + Send + 'static, output: &Arc<Mutex<String>>) -> JoinHandle<()> {
     let output = Arc::clone(output);
     std::thread::spawn(move || {
         for line in BufReader::new(stream).lines().map_while(Result::ok) {
@@ -195,5 +222,5 @@ pub fn collect(stream: impl Read + Send + 'static, output: &Arc<Mutex<String>>) 
             output.push_str(&line);
             output.push('\n');
         }
-    });
+    })
 }

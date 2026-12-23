@@ -6,7 +6,7 @@ use std::process::Command;
 use aspire_service_defaults::telemetry::{TelemetryError, init};
 
 use crate::dashboard::{Dashboard, Protocol};
-use crate::service::{exporting, unique};
+use crate::service::{exporting, run as run_process, unique};
 
 const CASE_VARIABLE: &str = "TEST_CASE";
 
@@ -23,18 +23,16 @@ fn telemetry_needs_no_particular_runtime() {
             "logger",
         ] {
             let name = unique("runtime");
-            let output = Command::new(std::env::current_exe().unwrap())
-                .args(["runtimes::child", "--exact", "--ignored", "--nocapture"])
-                .envs(exporting(&name, &dashboard.endpoint(protocol), protocol))
-                .env(CASE_VARIABLE, case)
-                .output()
-                .unwrap();
-            let text = String::from_utf8_lossy(&output.stdout);
-            let errors = String::from_utf8_lossy(&output.stderr);
-            assert!(output.status.success(), "{case}: {text}{errors}");
-            assert_eq!(dashboard.spans(&name).len(), 1, "{case}: {text}{errors}");
+            let (status, text) = run_process(
+                Command::new(std::env::current_exe().unwrap())
+                    .args(["runtimes::child", "--exact", "--ignored", "--nocapture"])
+                    .envs(exporting(&name, &dashboard.endpoint(protocol), protocol))
+                    .env(CASE_VARIABLE, case),
+            );
+            assert!(status.success(), "{case}: {text}");
+            assert_eq!(dashboard.spans(&name).len(), 1, "{case}: {text}");
             let resource = dashboard.resource(&name);
-            assert!(resource.is_some(), "{protocol:?} {case}: {text}{errors}");
+            assert!(resource.is_some(), "{protocol:?} {case}: {text}");
         }
     }
 }
