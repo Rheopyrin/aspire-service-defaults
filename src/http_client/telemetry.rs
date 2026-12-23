@@ -92,14 +92,18 @@ impl Middleware for Telemetry {
         let mut exchange = self.start(&mut request, resends, deadline);
         let span: Span = exchange.span.clone();
         async move {
-            let outcome = next.run(request, extensions).await;
-            match &outcome {
+            let mut outcome = next.run(request, extensions).await;
+            match &mut outcome {
                 Ok(response) => {
                     exchange.protocol(response.version());
                     exchange.respond(response.status());
                     exchange.end();
                 }
                 Err(error) => {
+                    // The text of the error has the URL, and applications log it.
+                    if let Some(url) = error.url_mut() {
+                        *url = redact_url(url);
+                    }
                     exchange.fail(error_type(error), root_cause(error));
                 }
             }
@@ -122,7 +126,7 @@ fn error_type(error: &Error) -> &'static str {
     }
 }
 
-/// The innermost error. The outer one names the URL with all its secrets.
+/// The innermost error: the outer ones only say that a request failed, and to which URL.
 fn root_cause(error: &Error) -> String {
     let mut cause = error.source();
     while let Some(deeper) = cause.and_then(|cause| cause.source()) {

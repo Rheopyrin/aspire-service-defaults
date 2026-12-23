@@ -161,12 +161,16 @@ async fn each_attempt_passes_its_own_span_and_the_baggage_on() {
 }
 
 #[tokio::test]
-async fn an_error_is_recorded_without_the_url() {
+async fn an_error_shows_no_secrets_of_the_url() {
     let recorder = Recorder::start();
     let client = client(&recorder).build();
     // Port 1 is reserved and nothing listens on it.
     let request = client.get("http://127.0.0.1:1/?token=secret").send();
-    assert!(request.await.unwrap_err().is_connect());
+    let error = request.await.unwrap_err();
+    assert!(error.is_connect());
+    assert!(!format!("{error:?}").contains("secret"), "{error:?}");
+    let url = "http://127.0.0.1:1/?token=REDACTED";
+    assert!(error.to_string().contains(url), "{error}");
 
     let span = &recorder.spans()[0];
     assert_eq!(attributes(&span.attributes)["error.type"], "connect");
