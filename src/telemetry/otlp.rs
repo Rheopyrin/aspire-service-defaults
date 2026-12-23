@@ -10,6 +10,7 @@ use opentelemetry_otlp::{
     LogExporter, MetricExporter, Protocol, SpanExporter, WithExportConfig, WithHttpConfig,
     WithTonicConfig,
 };
+use reqwest::Certificate;
 use rustls::RootCertStore;
 use tokio::runtime::{self, Runtime};
 
@@ -108,7 +109,7 @@ pub(super) struct Exporters {
 }
 
 macro_rules! exporter {
-    ($exporter:ident, $signal:expr, $environment:expr, $tls:expr) => {
+    ($exporter:ident, $signal:expr, $environment:expr, $tls:expr, $roots:expr) => {
         match $signal.transport($environment) {
             Transport::Grpc => {
                 let builder = $exporter::builder().with_tonic();
@@ -123,7 +124,7 @@ macro_rules! exporter {
             Transport::Http => $exporter::builder()
                 .with_http()
                 .with_protocol(Protocol::HttpBinary)
-                .with_http_client(http_client($environment, $signal)?)
+                .with_http_client(http_client($environment, $signal, Vec::clone($roots))?)
                 .build(),
         }
         .map_err(TelemetryError::exporter)?
@@ -141,14 +142,17 @@ impl Exporters {
             .any(|signal| signal.transport(environment) == Transport::Grpc)
             .then(GrpcRuntime::start)
             .transpose()?;
+        // Loaded once for all signals: it takes seconds from a macOS keychain, and warns of what is
+        // wrong with a certificate.
         let tls = LazyCell::new(grpc_tls);
+        let roots = LazyCell::new(|| tls::extra_roots(environment));
         let (traces, metrics, logs) = {
             let runtime = runtime.as_ref().and_then(|runtime| runtime.0.as_ref());
             let _entered = runtime.map(Runtime::enter);
             (
-                exporter!(SpanExporter, Signal::Traces, environment, &tls),
-                exporter!(MetricExporter, Signal::Metrics, environment, &tls),
-                exporter!(LogExporter, Signal::Logs, environment, &tls),
+                exporter!(SpanExporter, Signal::Traces, environment, &tls, &roots),
+                exporter!(MetricExporter, Signal::Metrics, environment, &tls, &roots),
+                exporter!(LogExporter, Signal::Logs, environment, &tls, &roots),
             )
         };
         Ok(Some(Self {
@@ -162,10 +166,10 @@ impl Exporters {
 
 /// Trusts the built-in public roots and those of the operating system, or of `SSL_CERT_DIR` when it
 /// is set. Without this configuration tonic trusts nothing. Its own `with_native_roots` would load
-/// them for each signal, which takes seconds from a macOS keychain, and fails when there are none.
+/// them for each signal, and fails when there are none.
 fn grpc_tls() -> ClientTlsConfig {
     let mut roots = RootCertStore::empty();
-    roots.add_parsable_certificates(rustls_native_certs::load_native_certs().certs);
+    roots.add_parsable_certificates(tls::native_roots());
     ClientTlsConfig::new()
         .trust_anchors(roots.roots)
         .with_webpki_roots()
@@ -177,10 +181,11 @@ fn grpc_tls() -> ClientTlsConfig {
 fn http_client(
     environment: &Environment,
     signal: Signal,
+    roots: Vec<Certificate>,
 ) -> Result<reqwest::blocking::Client, TelemetryError> {
     let builder = reqwest::blocking::Client::builder()
         .timeout(signal.timeout(environment))
-        .tls_certs_merge(tls::extra_roots(environment));
+        .tls_certs_merge(roots);
     // Building a blocking client on a thread of a runtime panics.
     std::thread::Builder::new()
         .spawn(move || builder.build())?
