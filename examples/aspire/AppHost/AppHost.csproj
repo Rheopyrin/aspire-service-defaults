@@ -14,6 +14,8 @@
   <ItemGroup>
     <PackageReference Include="Aspire.Hosting.AppHost" Version="17.0.2" />
     <PackageReference Include="Aspire.Hosting.Rust" Version="17.0.2-preview.1.26615.6" />
+    <!-- Only because Aspire asks for a version with a known vulnerability, GHSA-r5w3-c3gf-w53h. -->
+    <PackageReference Include="YamlDotNet" Version="18.1.2" />
   </ItemGroup>
 
 </Project>
