@@ -10,7 +10,7 @@ use opentelemetry::{KeyValue, global};
 use opentelemetry_sdk::metrics::data::{AggregatedMetrics, MetricData};
 use opentelemetry_sdk::metrics::{InMemoryMetricExporter, SdkMeterProvider};
 use opentelemetry_sdk::propagation::{BaggagePropagator, TraceContextPropagator};
-use opentelemetry_sdk::trace::{InMemorySpanExporter, SdkTracerProvider, SpanData};
+use opentelemetry_sdk::trace::{InMemorySpanExporter, Sampler, SdkTracerProvider, SpanData};
 use tracing::subscriber::DefaultGuard;
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
@@ -26,7 +26,12 @@ pub(crate) struct Recorder {
 }
 
 impl Recorder {
+    /// With the default sampler of the SDK.
     pub(crate) fn start() -> Self {
+        Self::with_sampler(Sampler::ParentBased(Box::new(Sampler::AlwaysOn)))
+    }
+
+    pub(crate) fn with_sampler(sampler: Sampler) -> Self {
         static PROPAGATOR: Once = Once::new();
         PROPAGATOR.call_once(|| {
             global::set_text_map_propagator(TextMapCompositePropagator::new(vec![
@@ -34,9 +39,12 @@ impl Recorder {
                 Box::new(BaggagePropagator::new()),
             ]));
         });
+        #[cfg(feature = "axum")]
+        let sampler = super::sampler::Sampler(Box::new(sampler));
         let spans = InMemorySpanExporter::default();
         let tracers = SdkTracerProvider::builder()
             .with_simple_exporter(spans.clone())
+            .with_sampler(sampler)
             .build();
         let metrics = InMemoryMetricExporter::default();
         let meters = SdkMeterProvider::builder()

@@ -1,18 +1,22 @@
 //! Telemetry of an axum server.
 
+mod body;
 #[cfg(test)]
 mod tests;
 
+use std::any::type_name;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Poll};
 
+use axum::BoxError;
+use axum::body::{Body, Bytes, HttpBody};
 use axum::extract::MatchedPath;
 use axum::http::header::{HOST, HeaderMap, USER_AGENT};
 use axum::http::uri::Authority;
-use axum::http::{Request, Response};
+use axum::http::{Method, Request, Response};
 use opentelemetry::metrics::{Histogram, Meter, UpDownCounter};
-use opentelemetry::{KeyValue, global};
+use opentelemetry::{KeyValue, context::FutureExt as _, global};
 use opentelemetry_http::HeaderExtractor;
 use opentelemetry_semantic_conventions::attribute::{
     HTTP_REQUEST_METHOD, HTTP_ROUTE, SERVER_ADDRESS, SERVER_PORT, URL_PATH, URL_QUERY, URL_SCHEME,
@@ -27,6 +31,8 @@ use tracing_opentelemetry::OpenTelemetrySpanExt;
 use crate::telemetry::http::{
     Exchange, Side, duration_histogram, method_name, redact_query, span_name,
 };
+use crate::telemetry::sampler::untraced;
+use body::{Ongoing, end_with_body};
 
 /// Not in the released constants without a feature: the conventions still call it experimental.
 const HTTP_SERVER_ACTIVE_REQUESTS: &str = "http.server.active_requests";
@@ -35,8 +41,14 @@ const HTTP_SERVER_ACTIVE_REQUESTS: &str = "http.server.active_requests";
 /// `http.server.active_requests`.
 ///
 /// The span continues the trace of the caller and is the parent of the spans and logs of the
-/// handlers. Requests to `/health` and `/alive` get none, only metrics. Span and duration end when
-/// the response headers are ready, before the body is sent.
+/// handlers and of streamed response bodies. A request ends, for the span and both metrics, when the
+/// last of its response body goes to the server, or when the client disconnects.
+///
+/// Requests to `/health` and `/alive`, and all below them, have metrics but no span, and neither has
+/// what they call: health checks start no traces.
+///
+/// `server.address` and `url.scheme` are those of the request as it arrived. Headers of a proxy, such
+/// as `Forwarded` and `X-Forwarded-Host`, are ignored.
 ///
 /// Create it after [`telemetry::init`](crate::telemetry::init), which sets the meter provider, and
 /// add it after the routes, so that it sees which one matched:
@@ -48,6 +60,9 @@ const HTTP_SERVER_ACTIVE_REQUESTS: &str = "http.server.active_requests";
 ///     .route("/", axum::routing::get(|| async { "hello" }))
 ///     .layer(TelemetryLayer::new());
 /// ```
+///
+/// An application that sets up `tracing` itself needs the layer of `tracing-opentelemetry` 0.34, the
+/// version of this crate. With another one spans have no attributes and do not continue the trace.
 #[derive(Debug, Clone)]
 pub struct TelemetryLayer(Arc<Instruments>);
 
@@ -98,31 +113,50 @@ pub struct TelemetryService<S> {
     instruments: Arc<Instruments>,
 }
 
-impl<S, Body, ResponseBody> Service<Request<Body>> for TelemetryService<S>
+impl<S, RequestBody, ResponseBody> Service<Request<RequestBody>> for TelemetryService<S>
 where
-    S: Service<Request<Body>, Response = Response<ResponseBody>>,
+    S: Service<Request<RequestBody>, Response = Response<ResponseBody>>,
     S::Future: Send + 'static,
+    ResponseBody: HttpBody<Data = Bytes> + Send + 'static,
+    ResponseBody::Error: Into<BoxError>,
 {
-    type Response = S::Response;
+    type Response = Response<Body>;
     type Error = S::Error;
-    type Future = Pin<Box<dyn Future<Output = Result<S::Response, S::Error>> + Send>>;
+    type Future = Pin<Box<dyn Future<Output = Result<Response<Body>, S::Error>> + Send>>;
 
     fn poll_ready(&mut self, context: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
         self.inner.poll_ready(context)
     }
 
-    fn call(&mut self, request: Request<Body>) -> Self::Future {
-        let active = self.instruments.count(&request);
-        let exchange = self.instruments.start(&request);
-        let span = exchange.span.clone();
-        let response = span.in_scope(|| self.inner.call(request));
-        let respond = async move {
-            let _active = active;
-            let response = response.await?;
-            exchange.respond(response.status(), response.version());
-            Ok(response)
+    fn call(&mut self, request: Request<RequestBody>) -> Self::Future {
+        let untraced = is_health_check(request.uri().path()).then(untraced);
+        let is_head = request.method() == Method::HEAD;
+        let mut ongoing = Ongoing {
+            _active: self.instruments.count(&request),
+            exchange: self.instruments.start(&request, untraced.is_none()),
         };
-        Box::pin(respond.instrument(span))
+        let span = ongoing.exchange.span.clone();
+        let response = {
+            let _attached = untraced.clone().map(opentelemetry::Context::attach);
+            span.in_scope(|| self.inner.call(request))
+        };
+        let respond = async move {
+            match response.await {
+                Ok(response) => {
+                    ongoing.exchange.respond(response.status());
+                    Ok(end_with_body(response.map(Body::new), ongoing, is_head))
+                }
+                Err(error) => {
+                    let error_type = type_name::<S::Error>();
+                    ongoing.exchange.fail(error_type, String::new());
+                    Err(error)
+                }
+            }
+        };
+        match untraced {
+            Some(context) => Box::pin(respond.with_context(context)),
+            None => Box::pin(respond.instrument(span)),
+        }
     }
 }
 
@@ -145,20 +179,24 @@ impl Instruments {
         }
     }
 
-    fn start<Body>(&self, request: &Request<Body>) -> Exchange {
+    fn start<Body>(&self, request: &Request<Body>, traced: bool) -> Exchange {
         let route = request.extensions().get::<MatchedPath>();
         let route = route.map(MatchedPath::as_str);
         let mut attributes = vec![KeyValue::new(URL_SCHEME, scheme(request))];
         if let Some(route) = route {
             attributes.push(KeyValue::new(HTTP_ROUTE, route.to_owned()));
         }
-        let span = if is_health_check(request.uri().path()) {
-            Span::none()
-        } else {
+        let span = if traced {
             span(request, route, &attributes)
+        } else {
+            Span::none()
         };
         let duration = self.duration.clone();
-        Exchange::start(Side::Server, span, request.method(), duration, attributes)
+        let mut exchange =
+            Exchange::start(Side::Server, span, request.method(), duration, attributes);
+        // A response of a handler does not have the version yet.
+        exchange.protocol(request.version());
+        exchange
     }
 }
 

@@ -14,6 +14,7 @@ use opentelemetry_semantic_conventions::attribute::{
 use opentelemetry_semantic_conventions::metric::HTTP_CLIENT_REQUEST_DURATION;
 use reqwest::{Request, Response};
 use reqwest_middleware::{Error, Middleware, Next, Result};
+use tokio::time::Instant;
 use tracing::{Instrument, Span};
 use tracing_opentelemetry::OpenTelemetrySpanExt;
 
@@ -28,6 +29,11 @@ pub(super) struct Telemetry {
 #[derive(Clone, Copy, Default)]
 struct Attempts(i64);
 
+/// When `Resilience` gives up on the attempt; left in the extensions of the request, because the
+/// attempt is then only dropped and cannot tell why.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Deadline(pub(super) Option<Instant>);
+
 impl Telemetry {
     pub(super) fn new(meter: &Meter) -> Self {
         Self {
@@ -39,7 +45,7 @@ impl Telemetry {
         }
     }
 
-    fn start(&self, request: &mut Request, resends: i64) -> Exchange {
+    fn start(&self, request: &mut Request, resends: i64, deadline: Deadline) -> Exchange {
         let name = span_name(request.method(), None);
         let span = tracing::info_span!("request", otel.name = name, otel.kind = "client");
         global::get_text_map_propagator(|propagator| {
@@ -48,7 +54,7 @@ impl Telemetry {
         });
 
         let url = request.url();
-        span.set_attribute(URL_FULL, redact_url(url));
+        span.set_attribute(URL_FULL, redact_url(url).to_string());
         if resends > 0 {
             span.set_attribute(HTTP_REQUEST_RESEND_COUNT, resends);
         }
@@ -63,7 +69,10 @@ impl Telemetry {
             span.set_attribute(attribute.key.clone(), attribute.value.clone());
         }
         let duration = self.duration.clone();
-        Exchange::start(Side::Client, span, request.method(), duration, attributes)
+        let side = Side::Client {
+            deadline: deadline.0,
+        };
+        Exchange::start(side, span, request.method(), duration, attributes)
     }
 }
 
@@ -78,14 +87,21 @@ impl Middleware for Telemetry {
         let attempts = extensions.get_or_insert_default::<Attempts>();
         let resends = attempts.0;
         attempts.0 += 1;
+        let deadline = extensions.get().copied().unwrap_or_default();
 
-        let exchange = self.start(&mut request, resends);
+        let mut exchange = self.start(&mut request, resends, deadline);
         let span: Span = exchange.span.clone();
         async move {
             let outcome = next.run(request, extensions).await;
             match &outcome {
-                Ok(response) => exchange.respond(response.status(), response.version()),
-                Err(error) => exchange.fail(error_type(error), root_cause(error)),
+                Ok(response) => {
+                    exchange.protocol(response.version());
+                    exchange.respond(response.status());
+                    exchange.end();
+                }
+                Err(error) => {
+                    exchange.fail(error_type(error), root_cause(error));
+                }
             }
             outcome
         }

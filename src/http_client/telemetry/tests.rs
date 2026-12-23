@@ -109,7 +109,7 @@ fn a_url_is_shown_without_secrets() {
             "http://REDACTED:REDACTED@api.example/",
         ),
     ] {
-        assert_eq!(redact_url(&url.parse().unwrap()), expected);
+        assert_eq!(redact_url(&url.parse().unwrap()).as_str(), expected);
     }
 }
 
@@ -179,7 +179,7 @@ async fn an_error_is_recorded_without_the_url() {
 }
 
 #[tokio::test]
-async fn an_attempt_that_is_given_up_is_recorded() {
+async fn an_attempt_the_caller_gives_up_is_no_error() {
     let recorder = Recorder::start();
     let client = client(&recorder).with(End::default()).build();
     let request = client.get("http://api.example/").send();
@@ -187,6 +187,32 @@ async fn an_attempt_that_is_given_up_is_recorded() {
     assert!(tokio::time::timeout(limit, request).await.is_err());
 
     let span = &recorder.spans()[0];
-    assert_eq!(attributes(&span.attributes)["error.type"], "cancelled");
-    assert_eq!(span.status, Status::error("cancelled"));
+    assert!(!attributes(&span.attributes).contains_key("error.type"));
+    assert_eq!(span.status, Status::Unset);
+    assert_eq!(recorder.metric(DURATION).len(), 1);
+}
+
+/// Through the real builder: the limits are kept outside the telemetry.
+#[tokio::test(start_paused = true)]
+async fn an_attempt_without_an_answer_in_time_is_a_timeout() {
+    use crate::discovery::ServiceDiscovery;
+    use crate::http_client::HttpClientBuilder;
+
+    let second = Duration::from_secs(1);
+    let builder = || HttpClientBuilder::new(ServiceDiscovery::default()).max_retries(0);
+    for builder in [
+        builder().attempt_timeout(second),
+        builder().total_timeout(second),
+    ] {
+        let recorder = Recorder::start();
+        let client = builder.build(reqwest::Client::new());
+        let client = ClientBuilder::from_client(client)
+            .with(End::default())
+            .build();
+        client.get("http://api.example/").send().await.unwrap_err();
+
+        let span = &recorder.spans()[0];
+        assert_eq!(attributes(&span.attributes)["error.type"], "timeout");
+        assert_eq!(span.status, Status::error("timeout"));
+    }
 }

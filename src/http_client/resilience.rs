@@ -7,6 +7,7 @@ use reqwest_middleware::{Error, Middleware, Next, Result};
 use tokio::time::{Instant, sleep, timeout};
 
 use super::backoff::{Backoff, retry_after};
+use super::telemetry::Deadline;
 use super::{HttpClientBuilder, HttpClientError};
 
 /// Resolves the address, then sends the request until it succeeds or may not be sent again. What
@@ -25,6 +26,7 @@ impl Resilience {
         mut request: Request,
         extensions: &mut Extensions,
         next: Next<'_>,
+        last: Option<Instant>,
     ) -> Result<Response> {
         let settings = &self.settings;
         // Once per request is enough: the configuration does not change.
@@ -55,6 +57,8 @@ impl Resilience {
                 None
             };
 
+            let end = Instant::now().checked_add(settings.attempt_timeout);
+            extensions.insert(Deadline([end, last].into_iter().flatten().min()));
             let attempt = next.clone().run(request, extensions);
             let outcome = timeout(settings.attempt_timeout, attempt)
                 .await
@@ -90,7 +94,9 @@ impl Middleware for Resilience {
     ) -> Result<Response> {
         let total = self.settings.total_timeout;
         let total = request.timeout().map_or(total, |own| total.min(*own));
-        timeout(total, self.send(request, extensions, next))
+        // Before the clock of the timeout starts, so that the attempt it drops is past this.
+        let last = Instant::now().checked_add(total);
+        timeout(total, self.send(request, extensions, next, last))
             .await
             .unwrap_or_else(|_| Err(HttpClientError::TotalTimeout(total).into()))
     }

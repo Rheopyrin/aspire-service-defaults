@@ -32,6 +32,8 @@
 pub(crate) mod http;
 mod otlp;
 mod resource;
+#[cfg(feature = "axum")]
+pub(crate) mod sampler;
 mod subscriber;
 #[cfg(all(test, any(feature = "axum", feature = "reqwest")))]
 pub(crate) mod test_support;
@@ -173,6 +175,8 @@ impl Providers {
     fn build(environment: &Environment, service_name: &str) -> Result<Self, TelemetryError> {
         let resource = resource::resource(environment, service_name);
         let traces = SdkTracerProvider::builder().with_resource(resource.clone());
+        #[cfg(feature = "axum")]
+        let traces = traces.with_sampler(sampler::Sampler::from_env());
         let Some(exporters) = otlp::Exporters::build(environment)? else {
             return Ok(Self {
                 traces: traces.build(),

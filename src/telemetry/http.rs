@@ -1,11 +1,12 @@
 //! What the telemetry of the HTTP server and client have in common, after the OpenTelemetry
 //! semantic conventions for HTTP.
 
+use std::borrow::Cow;
 use std::time::Instant;
 
 use http::{Method, StatusCode, Version};
 use opentelemetry::metrics::{Histogram, Meter};
-use opentelemetry::trace::Status;
+use opentelemetry::trace::{Status, TraceContextExt};
 use opentelemetry::{KeyValue, Value};
 use opentelemetry_semantic_conventions::attribute::{
     ERROR_TYPE, HTTP_REQUEST_METHOD, HTTP_REQUEST_METHOD_ORIGINAL, HTTP_RESPONSE_STATUS_CODE,
@@ -45,6 +46,7 @@ pub(crate) fn method_name(method: &Method) -> &'static str {
         Method::PATCH => "PATCH",
         Method::CONNECT => "CONNECT",
         Method::TRACE => "TRACE",
+        Method::QUERY => "QUERY",
         _ => "_OTHER",
     }
 }
@@ -74,7 +76,7 @@ pub(crate) fn redact_query(query: &str) -> String {
 
 /// The URL with its credentials and the values of its query hidden.
 #[cfg(feature = "reqwest")]
-pub(crate) fn redact_url(url: &url::Url) -> String {
+pub(crate) fn redact_url(url: &url::Url) -> url::Url {
     let mut url = url.clone();
     // These fail only for URLs that cannot have credentials.
     if !url.username().is_empty() || url.password().is_some() {
@@ -84,19 +86,22 @@ pub(crate) fn redact_url(url: &url::Url) -> String {
     let query = url.query().map(redact_query);
     url.set_query(query.as_deref());
     url.set_fragment(None);
-    url.into()
+    url
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy)]
 pub(crate) enum Side {
     #[cfg(feature = "axum")]
     Server,
     #[cfg(feature = "reqwest")]
-    Client,
+    Client {
+        /// When the request is dropped for want of an answer.
+        deadline: Option<tokio::time::Instant>,
+    },
 }
 
-/// One request being answered. Records its duration and outcome when it is finished or, for a
-/// request that is given up, dropped.
+/// One request being answered. Records its duration and outcome when it ends or, for a request that
+/// is given up, is dropped.
 pub(crate) struct Exchange {
     pub(crate) span: Span,
     side: Side,
@@ -104,7 +109,9 @@ pub(crate) struct Exchange {
     duration: Histogram<f64>,
     /// Attributes of the metric.
     attributes: Vec<KeyValue>,
-    finished: bool,
+    /// The type and the status of the first error.
+    error: Option<(Cow<'static, str>, Status)>,
+    ended: bool,
 }
 
 impl Exchange {
@@ -127,35 +134,40 @@ impl Exchange {
             start: Instant::now(),
             duration,
             attributes,
-            finished: false,
+            error: None,
+            ended: false,
         }
     }
 
-    /// Ends with a response. A server is at fault only for the statuses from 500 on, for a client
-    /// those from 400 on are errors too.
-    pub(crate) fn respond(mut self, status: StatusCode, version: Version) {
-        self.set(HTTP_RESPONSE_STATUS_CODE, i64::from(status.as_u16()));
+    pub(crate) fn protocol(&mut self, version: Version) {
         if let Some(version) = protocol_version(version) {
             self.set(NETWORK_PROTOCOL_VERSION, version);
         }
+    }
+
+    /// Takes the status of the response. A server is at fault only for those from 500 on, for a
+    /// client those from 400 on are errors too.
+    pub(crate) fn respond(&mut self, status: StatusCode) {
+        self.set(HTTP_RESPONSE_STATUS_CODE, i64::from(status.as_u16()));
         let failed = match self.side {
             #[cfg(feature = "axum")]
             Side::Server => status.as_u16() >= 500,
             #[cfg(feature = "reqwest")]
-            Side::Client => status.as_u16() >= 400,
+            Side::Client { .. } => status.as_u16() >= 400,
         };
         if failed {
-            self.set(ERROR_TYPE, status.as_str().to_owned());
-            self.span.set_status(Status::error(""));
+            self.error = Some((status.as_str().to_owned().into(), Status::error("")));
         }
+    }
+
+    pub(crate) fn end(mut self) {
         self.finish();
     }
 
-    /// Ends without a response.
-    #[cfg(feature = "reqwest")]
+    /// Ends with an error, unless the status of the response was one already.
     pub(crate) fn fail(mut self, error_type: &'static str, description: String) {
-        self.set(ERROR_TYPE, error_type);
-        self.span.set_status(Status::error(description));
+        let error = (error_type.into(), Status::error(description));
+        self.error.get_or_insert(error);
         self.finish();
     }
 
@@ -166,31 +178,41 @@ impl Exchange {
     }
 
     fn finish(&mut self) {
-        self.finished = true;
+        self.ended = true;
+        if let Some((error_type, status)) = self.error.take() {
+            self.set(ERROR_TYPE, error_type);
+            self.span.set_status(status);
+        }
         self.duration
             .record(self.start.elapsed().as_secs_f64(), &self.attributes);
+        // Not left to the end of the `tracing` span, which spawned work may hold for long.
+        self.span.context().span().end();
     }
 }
 
-/// A timeout, a caller that lost interest and a panic drop the request instead of finishing it.
+/// A timeout, a caller that lost interest and a panic drop the request instead of ending it.
 impl Drop for Exchange {
     fn drop(&mut self) {
-        if self.finished {
+        if self.ended {
             return;
         }
-        let panicking = std::thread::panicking();
-        let error_type = if panicking { "panic" } else { "cancelled" };
-        self.set(ERROR_TYPE, error_type);
-        // A client that hangs up is not a fault of the server.
-        let hung_up = match self.side {
-            #[cfg(feature = "axum")]
-            Side::Server => !panicking,
-            #[cfg(feature = "reqwest")]
-            Side::Client => false,
+        let failed = |error_type| Some((Cow::from(error_type), Status::error(error_type)));
+        let error = if std::thread::panicking() {
+            failed("panic")
+        } else {
+            match self.side {
+                // A client that hangs up is not a fault of the server.
+                #[cfg(feature = "axum")]
+                Side::Server => Some(("cancelled".into(), Status::Unset)),
+                #[cfg(feature = "reqwest")]
+                Side::Client {
+                    deadline: Some(deadline),
+                } if deadline <= tokio::time::Instant::now() => failed("timeout"),
+                #[cfg(feature = "reqwest")]
+                Side::Client { .. } => None,
+            }
         };
-        if !hung_up {
-            self.span.set_status(Status::error(error_type));
-        }
+        self.error = self.error.take().or(error);
         self.finish();
     }
 }
