@@ -58,8 +58,8 @@ const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum TelemetryError {
-    /// The process already has a global `tracing` subscriber or `log` logger.
-    #[error("a global tracing subscriber or logger is already installed")]
+    /// The process already has a global `tracing` subscriber.
+    #[error("a global tracing subscriber is already installed")]
     AlreadyInstalled(#[source] Box<dyn Error + Send + Sync>),
     /// The exporter could not be built, for example because the endpoint is not a URL.
     #[error("the OTLP exporter could not be built")]
@@ -121,7 +121,9 @@ impl Drop for Telemetry {
 /// # Errors
 ///
 /// Fails when the process already has a `tracing` subscriber or when the configuration is not
-/// valid. An endpoint that does not answer is no error: failed exports are logged to the console.
+/// valid; nothing is installed then. An endpoint that does not answer is no error: failed exports are
+/// logged to the console. Neither is a `log` logger of the application, which stays: records of the
+/// crate `log` then go only there.
 pub fn init(service_name: &str) -> Result<Telemetry, TelemetryError> {
     let environment = Environment::from_env();
     let providers = {

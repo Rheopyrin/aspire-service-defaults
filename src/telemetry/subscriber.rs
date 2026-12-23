@@ -5,12 +5,12 @@ use opentelemetry_sdk::logs::SdkLoggerProvider;
 use opentelemetry_sdk::trace::SdkTracer;
 use tracing::Subscriber;
 use tracing::level_filters::LevelFilter;
-use tracing::subscriber::DefaultGuard;
+use tracing::subscriber::{DefaultGuard, SetGlobalDefaultError};
+use tracing_log::{AsLog, LogTracer};
 use tracing_subscriber::filter::{EnvFilter, FilterExt, Targets, filter_fn};
 use tracing_subscriber::fmt;
 use tracing_subscriber::layer::{Layer, SubscriberExt};
 use tracing_subscriber::registry::LookupSpan;
-use tracing_subscriber::util::{SubscriberInitExt, TryInitError};
 
 use crate::discovery::Environment;
 
@@ -32,26 +32,33 @@ const DEFAULT_LOGS: &str = "info,opentelemetry=warn";
 /// Writes to the console from this thread until the guard is dropped.
 pub(super) fn console_only(environment: &Environment) -> DefaultGuard {
     let console = fmt::layer().with_filter(log_filter(environment));
-    // Not `set_default` of `SubscriberInitExt`: that installs the global `log` bridge as well, and
-    // `install` could not do it again.
+    // Not `set_default` of `SubscriberInitExt`: that installs the global `log` bridge as well.
     tracing::subscriber::set_default(tracing_subscriber::registry().with(console))
 }
 
+/// Installs the subscriber or, when there is one already, nothing.
 pub(super) fn install(
     environment: &Environment,
     tracer: SdkTracer,
     logs: Option<&SdkLoggerProvider>,
-) -> Result<(), TryInitError> {
+) -> Result<(), SetGlobalDefaultError> {
     let console = fmt::layer().with_filter(log_filter(environment));
     let logs = logs.map(|logs| {
         let filter = log_filter(environment).and(not_exporting(LevelFilter::TRACE));
         OpenTelemetryTracingBridge::new(logs).with_filter(filter)
     });
-    tracing_subscriber::registry()
+    let subscriber = tracing_subscriber::registry()
         .with(console)
         .with(logs)
-        .with(spans(tracer))
-        .try_init()
+        .with(spans(tracer));
+    tracing::subscriber::set_global_default(subscriber)?;
+    // Not `try_init` of `SubscriberInitExt`: it fails when the application has a `log` logger, and
+    // leaves the subscriber installed.
+    let bridge = LogTracer::builder().with_max_level(LevelFilter::current().as_log());
+    if bridge.init().is_err() {
+        tracing::warn!("another `log` logger is installed: its records are not in the telemetry");
+    }
+    Ok(())
 }
 
 /// Spans only: events are sent as logs, which refer to their span, and not a second time inside

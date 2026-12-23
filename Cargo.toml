@@ -63,6 +63,7 @@ tokio = { version = "1.55.0", features = ["rt-multi-thread", "time"] }
 tower-layer = { version = "0.3.3", optional = true }
 tower-service = { version = "0.3.3", optional = true }
 tracing = "0.1.45"
+tracing-log = "0.2.0"
 tracing-opentelemetry = "0.34.0"
 tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
 url = "2.5.9"

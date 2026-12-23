@@ -20,6 +20,7 @@ fn telemetry_needs_no_particular_runtime() {
             "none",
             "before",
             "dropped",
+            "logger",
         ] {
             let name = unique("runtime");
             let output = Command::new(std::env::current_exe().unwrap())
@@ -60,6 +61,11 @@ fn child() {
             let _telemetry = init("runtime").unwrap();
             work();
         }),
+        // The application keeps its own `log` logger; all the rest works.
+        "logger" => {
+            tracing_log::LogTracer::init().unwrap();
+            run();
+        }
         other => panic!("{other}"),
     }
 }
