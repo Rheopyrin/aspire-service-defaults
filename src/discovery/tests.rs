@@ -148,6 +148,39 @@ fn all_endpoints_come_in_numeric_index_order() {
 }
 
 #[test]
+fn of_variables_that_differ_only_in_case_the_last_wins() {
+    // Upper case sorts first in `Environment`.
+    let variables = [
+        ("services__basket__http__0", "http://lower"),
+        ("services__Basket__http__0", "http://upper"),
+        ("services__basket__http__1", "http://second"),
+    ];
+    assert_eq!(
+        resolve_all(&variables, "http://basket"),
+        ["http://lower/", "http://second/"]
+    );
+}
+
+#[test]
+fn white_space_around_an_address_is_ignored() {
+    let expected = "http://localhost:5001/x";
+    assert_eq!(resolve(BOTH, " http://basket/x"), expected);
+    assert_eq!(resolve(BOTH, "\thttp://basket/x\n"), expected);
+}
+
+#[test]
+fn ipv6_endpoints() {
+    let variables = [
+        ("services__basket__http__0", "http://[::1]:5000/api"),
+        ("services__basket__https__0", "https://[2001:db8::1]"),
+    ];
+    let address = "http://basket:81/x";
+    assert_eq!(resolve(&variables, address), "http://[::1]:5000/api/x");
+    let address = "https://basket:81/x";
+    assert_eq!(resolve(&variables, address), "https://[2001:db8::1]/x");
+}
+
+#[test]
 fn path_query_and_port() {
     let variables = [
         ("services__plain__https__0", "https://host"),

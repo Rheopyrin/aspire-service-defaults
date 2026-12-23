@@ -17,6 +17,7 @@ pub(super) struct Request<'a> {
 impl<'a> Request<'a> {
     pub(super) fn parse(address: &'a str) -> Result<Self, DiscoveryError> {
         let (schemes, rest) = address
+            .trim()
             .split_once("://")
             .ok_or(url::ParseError::RelativeUrlWithoutBase)?;
         let schemes: Vec<String> = schemes.split('+').map(str::to_ascii_lowercase).collect();

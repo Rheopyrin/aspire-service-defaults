@@ -8,7 +8,7 @@ mod request;
 #[cfg(test)]
 mod tests;
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 
 use url::Url;
@@ -49,12 +49,13 @@ pub enum DiscoveryError {
 
 /// Services and connection strings known to the application.
 ///
-/// Names are matched ignoring ASCII case, as .NET configuration keys are.
+/// Names are matched ignoring ASCII case, as .NET configuration keys are. Of variables that differ
+/// only in case the last one counts, in the order of their bytes.
 #[derive(Clone, Default)]
 pub struct ServiceDiscovery {
-    /// Service name to endpoint name to `(index, URL)`, names lowercased and values not yet
+    /// Service name to endpoint name to index to URL, names lowercased and values not yet
     /// validated: a malformed variable only fails the resolution that needs it.
-    services: HashMap<String, HashMap<String, Vec<(String, String)>>>,
+    services: HashMap<String, HashMap<String, BTreeMap<String, String>>>,
     connection_strings: HashMap<String, String>,
 }
 
@@ -78,7 +79,7 @@ impl ServiceDiscovery {
                     .or_default()
                     .entry(endpoint.to_owned())
                     .or_default()
-                    .push((index.to_owned(), value.to_owned()));
+                    .insert(index.to_owned(), value.to_owned());
             }
         }
         discovery
@@ -103,6 +104,8 @@ impl ServiceDiscovery {
     /// and query, which are kept. The scheme may list alternatives in order of preference, as in
     /// `https+http://basket`. An address with no matching endpoint is returned as it is, with the
     /// first listed scheme and without the `_endpoint.` prefix.
+    ///
+    /// Credentials in the URL of an endpoint are dropped, as in .NET; those in the address are kept.
     ///
     /// # Errors
     ///
@@ -171,7 +174,7 @@ impl fmt::Debug for ServiceDiscovery {
 fn parse_endpoint(
     service: &str,
     endpoint: &str,
-    values: &[(String, String)],
+    values: &BTreeMap<String, String>,
 ) -> Result<Vec<Url>, DiscoveryError> {
     let mut urls = Vec::with_capacity(values.len());
     for (index, value) in values {
