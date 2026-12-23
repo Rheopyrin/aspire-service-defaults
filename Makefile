@@ -1,4 +1,4 @@
-.PHONY: check fmt fmt-check lint test test-unit
+.PHONY: check fmt fmt-check lint test test-unit test-integration
 
 check: fmt-check lint test
 
@@ -21,3 +21,8 @@ test:
 # Tests that need no Docker.
 test-unit:
 	cargo test --all-features --lib
+
+# The example service against the Aspire dashboard in Docker. ASPIRE_DASHBOARD_PORTS=18888,18889,18890
+# (UI, OTLP over gRPC and over HTTP) reuses a running one for the tests without TLS and keys.
+test-integration:
+	cargo test --all-features --test aspire

@@ -1,53 +1,55 @@
 //! Unofficial Rust analogue of the .NET Aspire `ServiceDefaults` project.
 //!
+//! One value gives a service what every service of an Aspire application needs: traces, metrics and
+//! logs in the dashboard, service discovery, a resilient HTTP client, and health endpoints.
+//!
+#![cfg_attr(all(feature = "axum", feature = "reqwest"), doc = "```no_run")]
+#![cfg_attr(not(all(feature = "axum", feature = "reqwest")), doc = "```ignore")]
+//! use aspire_service_defaults::{ServiceDefaults, health::HealthChecks};
+//! use axum::{Router, routing::get};
+//!
+//! #[tokio::main]
+//! async fn main() -> Result<(), Box<dyn std::error::Error>> {
+//!     let defaults = ServiceDefaults::init(env!("CARGO_PKG_NAME"))?;
+//!     let client = defaults.http_client()?;
+//!     let app = Router::new().route("/", get(async move || {
+//!         let items = client.get("https+http://basket/items").send().await;
+//!         items.map_or_else(|error| error.to_string(), |items| items.status().to_string())
+//!     }));
+//!     let listener = tokio::net::TcpListener::bind("127.0.0.1:8080").await?;
+//!     axum::serve(listener, defaults.apply(app, HealthChecks::new()))
+//!         .with_graceful_shutdown(async { drop(tokio::signal::ctrl_c().await) })
+//!         .await?;
+//!     Ok(())
+//! }
+//! ```
+//!
+//! Telemetry is sent in the background, and the last of it when `defaults` is dropped at the end of
+//! `main`. A process that a signal ends before that, SIGTERM included, loses it.
+//!
+//! The parts also work on their own:
+//!
+//! - [`telemetry`] sends the spans and events of `tracing`, and metrics, to the endpoint in
+//!   `OTEL_EXPORTER_OTLP_ENDPOINT`.
+//! - `axum`, with the feature `axum` (on by default), is a layer with the traces and metrics of the
+//!   server.
 //! - [`discovery`] reads the service URLs and connection strings an Aspire `AppHost` passes in
 //!   environment variables and resolves addresses such as `https+http://basket`.
-//! - [`health`] holds health checks and, with the feature `axum` (on by default), serves them at
-//!   `/health` and `/alive`.
-//! - [`telemetry`] sends the spans and events of `tracing`, and metrics, over OTLP.
+//! - [`health`] holds health checks and, with the feature `axum`, serves them at `/health` and
+//!   `/alive`.
 //! - `http_client`, with the feature `reqwest` (on by default), is a [reqwest] client that resolves
-//!   such addresses itself, limits the time of a request and retries it.
+//!   such addresses itself, limits the time of a request, retries it, and passes the trace on.
 //!
 //! [reqwest]: https://docs.rs/reqwest
-//!
-//! ```
-//! use aspire_service_defaults::discovery::{Environment, ServiceDiscovery};
-//!
-//! // `Environment::from_env()` in an application.
-//! let environment = Environment::from_iter([
-//!     ("services__basket__http__0", "http://localhost:5001"),
-//!     ("ConnectionStrings__orders-db", "Host=localhost;Database=orders"),
-//! ]);
-//! let discovery = ServiceDiscovery::new(&environment);
-//!
-//! let url = discovery.resolve("https+http://basket/items?page=2")?;
-//! assert_eq!(url.as_str(), "http://localhost:5001/items?page=2");
-//! assert!(discovery.connection_string("orders-db").is_some());
-//! # Ok::<(), aspire_service_defaults::discovery::DiscoveryError>(())
-//! ```
-//!
-//! The same address in a request:
-//!
-#![cfg_attr(feature = "reqwest", doc = "```no_run")]
-#![cfg_attr(not(feature = "reqwest"), doc = "```ignore")]
-//! use aspire_service_defaults::discovery::{Environment, ServiceDiscovery};
-//! use aspire_service_defaults::http_client::HttpClientBuilder;
-//!
-//! # async fn run() -> Result<(), Box<dyn std::error::Error>> {
-//! let discovery = ServiceDiscovery::new(&Environment::from_env());
-//! let client = HttpClientBuilder::new(discovery).build(reqwest::Client::new());
-//!
-//! let items = client.get("https+http://basket/items?page=2").send().await?;
-//! println!("{}", items.error_for_status()?.text().await?);
-//! # Ok(())
-//! # }
-//! ```
 
 #[cfg(feature = "axum")]
 pub mod axum;
+mod defaults;
 pub mod discovery;
 pub mod health;
 #[cfg(feature = "reqwest")]
 pub mod http_client;
 pub mod telemetry;
 mod tls;
+
+pub use defaults::ServiceDefaults;
