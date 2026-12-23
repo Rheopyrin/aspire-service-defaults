@@ -2,3 +2,5 @@
 .DS_Store
 .idea/
 .claude/worktrees/
+/examples/aspire/AppHost/bin/
+/examples/aspire/AppHost/obj/

@@ -1,5 +1,6 @@
 //! The example service against the real Aspire dashboard. Needs Docker.
 
+mod app_host;
 mod dashboard;
 mod exits;
 mod runtimes;

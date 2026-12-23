@@ -70,6 +70,17 @@ impl Dashboard {
         })
     }
 
+    /// The dashboard of a running `AppHost`, for queries only: its other ports are not known.
+    pub fn of_app_host(ui: u16) -> Self {
+        Self {
+            ui,
+            grpc: 0,
+            http: 0,
+            certificate: None,
+            _container: None,
+        }
+    }
+
     pub fn with_tls() -> Arc<Self> {
         static SHARED: Mutex<Weak<Dashboard>> = Mutex::new(Weak::new());
         shared(&SHARED, || {

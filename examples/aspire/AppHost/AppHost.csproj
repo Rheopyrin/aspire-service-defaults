@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <UserSecretsId>0a42c63b-ee69-4f01-b55f-e0660ebc0098</UserSecretsId>
+    <!-- Otherwise `dotnet run` goes through the Aspire CLI, which creates a development certificate
+         and adds it to the trusted ones of the user. -->
+    <ASPIRE_SUPPRESS_CLI_RUN_HOOK>true</ASPIRE_SUPPRESS_CLI_RUN_HOOK>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Aspire.Hosting.AppHost" Version="17.0.2" />
+    <PackageReference Include="Aspire.Hosting.Rust" Version="17.0.2-preview.1.26615.6" />
+  </ItemGroup>
+
+</Project>

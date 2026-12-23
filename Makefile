@@ -1,4 +1,4 @@
-.PHONY: check fmt fmt-check lint test test-unit test-integration
+.PHONY: check fmt fmt-check lint test test-unit test-integration test-aspire
 
 check: fmt-check lint test
 
@@ -26,3 +26,7 @@ test-unit:
 # (UI, OTLP over gRPC and over HTTP) reuses a running one for the tests without TLS and keys.
 test-integration:
 	cargo test --all-features --test aspire
+
+# The sample `examples/aspire/AppHost` under the real Aspire. Needs the .NET SDK.
+test-aspire:
+	cargo test --all-features --test aspire app_host -- --ignored

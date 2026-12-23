@@ -16,14 +16,7 @@ use crate::dashboard::{Dashboard, Protocol, wait_for};
 /// Built here because `cargo test --test` does not build examples.
 static EXECUTABLE: LazyLock<PathBuf> = LazyLock::new(|| {
     let mut build = Command::new(env!("CARGO"));
-    // Build scripts that depend on these variables, which `cargo test` sets, would run again.
-    for (name, _) in std::env::vars_os() {
-        let name = name.to_string_lossy();
-        if name.starts_with("CARGO_PKG_") || name.starts_with("CARGO_MANIFEST_") {
-            build.env_remove(&*name);
-        }
-    }
-    let build = build
+    let build = without_cargo_variables(&mut build)
         .args(["build", "--all-features", "--example", "service"])
         .arg("--message-format=json-render-diagnostics")
         .current_dir(env!("CARGO_MANIFEST_DIR"))
@@ -38,6 +31,23 @@ static EXECUTABLE: LazyLock<PathBuf> = LazyLock::new(|| {
         .find_map(|message| Some(message["executable"].as_str()?.into()))
         .unwrap()
 });
+
+/// Build scripts that depend on these variables, which `cargo test` sets, would run again.
+fn without_cargo_variables(command: &mut Command) -> &mut Command {
+    for (name, _) in std::env::vars_os() {
+        let name = name.to_string_lossy();
+        if name.starts_with("CARGO_PKG_") || name.starts_with("CARGO_MANIFEST_") {
+            command.env_remove(&*name);
+        }
+    }
+    command
+}
+
+/// Builds the service, for a command that will run it with cargo itself.
+pub fn prepare(command: &mut Command) -> &mut Command {
+    LazyLock::force(&EXECUTABLE);
+    without_cargo_variables(command)
+}
 
 /// A name no other service has, also in a dashboard that outlives the test.
 pub fn unique(name: &str) -> String {
@@ -177,7 +187,7 @@ fn command(variables: &[(String, String)]) -> Command {
     command
 }
 
-fn collect(stream: impl Read + Send + 'static, output: &Arc<Mutex<String>>) {
+pub fn collect(stream: impl Read + Send + 'static, output: &Arc<Mutex<String>>) {
     let output = Arc::clone(output);
     std::thread::spawn(move || {
         for line in BufReader::new(stream).lines().map_while(Result::ok) {
