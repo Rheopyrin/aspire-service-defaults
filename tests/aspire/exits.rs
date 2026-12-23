@@ -11,13 +11,15 @@ const LIMIT: Duration = Duration::from_secs(9);
 
 #[test]
 fn a_service_works_without_a_dashboard_and_ends_at_once() {
-    let service = Service::start(&[]);
-    assert_eq!(service.get("/items/1").0, 200);
-    let exit = service.stop();
-    assert!(exit.status.success(), "{}", exit.output);
-    assert!(exit.took < Duration::from_secs(3), "{:?}", exit.took);
-    assert!(exit.output.contains("looking up an item"));
-    assert!(!exit.output.contains("ERROR"), "{}", exit.output);
+    for signal in ["-TERM", "-INT"] {
+        let service = Service::start(&[]);
+        assert_eq!(service.get("/items/1").0, 200);
+        let exit = service.stop_with(signal);
+        assert!(exit.status.success(), "{signal}: {}", exit.output);
+        assert!(exit.took < Duration::from_secs(3), "{:?}", exit.took);
+        assert!(exit.output.contains("looking up an item"));
+        assert!(!exit.output.contains("ERROR"), "{}", exit.output);
+    }
 }
 
 #[test]

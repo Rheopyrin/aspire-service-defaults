@@ -140,10 +140,15 @@ impl Service {
     }
 
     /// Asks the service to end, as an orchestrator does, and waits for it.
-    pub fn stop(mut self) -> Exit {
+    pub fn stop(self) -> Exit {
+        self.stop_with("-TERM")
+    }
+
+    /// Sends a signal, an option of `kill`, and waits for the end.
+    pub fn stop_with(mut self, signal: &str) -> Exit {
         let start = Instant::now();
         let id = self.child.id().to_string();
-        let sent = Command::new("kill").args(["-TERM", &id]).status();
+        let sent = Command::new("kill").args([signal, &id]).status();
         assert!(sent.unwrap().success());
         let status = wait_for("end of the service", || self.child.try_wait().unwrap());
         Exit {

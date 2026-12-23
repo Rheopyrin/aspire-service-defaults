@@ -5,7 +5,7 @@
 //!
 #![cfg_attr(all(feature = "axum", feature = "reqwest"), doc = "```no_run")]
 #![cfg_attr(not(all(feature = "axum", feature = "reqwest")), doc = "```ignore")]
-//! use aspire_service_defaults::{ServiceDefaults, health::HealthChecks};
+//! use aspire_service_defaults::{ServiceDefaults, health::HealthChecks, shutdown_signal};
 //! use axum::{Router, routing::get};
 //!
 //! #[tokio::main]
@@ -18,14 +18,18 @@
 //!     }));
 //!     let listener = tokio::net::TcpListener::bind("127.0.0.1:8080").await?;
 //!     axum::serve(listener, defaults.apply(app, HealthChecks::new()))
-//!         .with_graceful_shutdown(async { drop(tokio::signal::ctrl_c().await) })
+//!         .with_graceful_shutdown(shutdown_signal())
 //!         .await?;
 //!     Ok(())
 //! }
 //! ```
 //!
 //! Telemetry is sent in the background, and the last of it when `defaults` is dropped at the end of
-//! `main`. A process that a signal ends before that, SIGTERM included, loses it.
+//! `main`. A process that a signal ends before that, SIGTERM included, loses it; hence
+//! [`shutdown_signal`].
+//!
+//! `127.0.0.1` is right for a service that Aspire starts on the same machine. In a container bind
+//! `0.0.0.0`, or `[::]` for IPv6 as well, or nothing outside the container can reach the service.
 //!
 //! The parts also work on their own:
 //!
@@ -55,6 +59,7 @@ pub mod discovery;
 pub mod health;
 #[cfg(feature = "reqwest")]
 pub mod http_client;
+mod shutdown;
 pub mod telemetry;
 mod tls;
 
@@ -63,3 +68,4 @@ pub use defaults::ServiceDefaults;
 pub use reqwest;
 #[cfg(feature = "reqwest")]
 pub use reqwest_middleware;
+pub use shutdown::shutdown_signal;

@@ -59,7 +59,7 @@ reqwest-middleware = { version = "0.5.2", default-features = false, features = [
 rustls = { version = "0.23.49", default-features = false, features = ["std"] }
 rustls-native-certs = "0.8.5"
 thiserror = "2.0.21"
-tokio = { version = "1.55.0", features = ["rt-multi-thread", "time"] }
+tokio = { version = "1.55.0", features = ["rt-multi-thread", "signal", "time"] }
 tower-layer = { version = "0.3.3", optional = true }
 tower-service = { version = "0.3.3", optional = true }
 tracing = "0.1.45"
@@ -80,4 +80,4 @@ rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs"
 reqwest = { version = "0.13.5", default-features = false, features = ["json", "stream"] }
 serde_json = "1"
 testcontainers = { version = "0.29.2", features = ["blocking"] }
-tokio = { version = "1.55.0", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "test-util", "time"] }
+tokio = { version = "1.55.0", features = ["macros", "net", "rt-multi-thread", "sync", "test-util", "time"] }

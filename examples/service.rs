@@ -7,38 +7,34 @@
 //! curl http://localhost:5002/orders/7
 //! ```
 
-use aspire_service_defaults::ServiceDefaults;
 use aspire_service_defaults::health::{CheckKind, CheckResult, HealthChecks};
 use aspire_service_defaults::http_client::ClientWithMiddleware;
+use aspire_service_defaults::{ServiceDefaults, shutdown_signal};
 use axum::Router;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::routing::get;
 use tokio::net::TcpListener;
-use tokio::signal::unix::{SignalKind, signal};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let defaults = ServiceDefaults::init(env!("CARGO_PKG_NAME"))?;
     let app = Router::new()
         .route("/items/{id}", get(item))
-        .route("/orders/{id}", get(order))
-        .with_state(defaults.http_client()?);
+        .route("/orders/{id}", get(order));
     let checks = HealthChecks::new().with_check("stock", CheckKind::Readiness, || async {
         CheckResult::degraded().with_description("stock is low")
     });
+    let app = defaults
+        .apply(app, checks)
+        .with_state(defaults.http_client()?);
 
     let port = std::env::var("PORT")?.parse()?;
+    // In a container this has to be `0.0.0.0`.
     let listener = TcpListener::bind(("127.0.0.1", port)).await?;
     tracing::info!("listening on {}", listener.local_addr()?);
-    let mut terminated = signal(SignalKind::terminate())?;
-    axum::serve(listener, defaults.apply(app, checks))
-        .with_graceful_shutdown(async move {
-            tokio::select! {
-                _ = terminated.recv() => {}
-                _ = tokio::signal::ctrl_c() => {}
-            }
-        })
+    axum::serve(listener, app)
+        .with_graceful_shutdown(shutdown_signal())
         .await?;
 
     tracing::info!("stopped");
